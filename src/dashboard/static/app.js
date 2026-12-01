@@ -14,13 +14,16 @@
     liveData: null,
     modelData: null,
     statsData: null,
-    pollingIntervalMs: 20000,
+    pollingIntervalMs: 5000,
     timerId: null,
     isTabVisible: true,
     errorCount: 0,
     activeComponent: null,
     insightsLoading: false,
     retrainLoading: false,
+    soundEnabled: false,
+    dismissedAlertEntryId: null,
+    lastChimeEntryId: null,
   };
 
   // DOM Elements Cache
@@ -44,8 +47,19 @@
     el.liveWindowSelect = document.getElementById('live-window-select');
     el.btnLiveRefresh = document.getElementById('btn-live-refresh');
     el.btnLiveExport = document.getElementById('btn-live-export');
+    el.btnToggleSound = document.getElementById('btn-toggle-sound');
+
+    // Interactive Alert Banner
+    el.liveAlertBanner = document.getElementById('live-alert-banner');
+    el.liveAlertTitle = document.getElementById('live-alert-title');
+    el.liveAlertDetail = document.getElementById('live-alert-detail');
+    el.btnLocateMotorAlert = document.getElementById('btn-locate-motor-alert');
+    el.btnDismissAlert = document.getElementById('btn-dismiss-alert');
 
     // 8 KPI Cards
+    el.cardKpiVib = document.getElementById('card-kpi-vib');
+    el.cardKpiFlag7 = document.getElementById('card-kpi-flag7');
+    el.cardKpiFlag8 = document.getElementById('card-kpi-flag8');
     el.kpiVib = document.getElementById('live-kpi-vib');
     el.kpiVibRange = document.getElementById('live-kpi-vib-range');
     el.kpiVibTrend = document.getElementById('live-kpi-vib-trend');
@@ -68,6 +82,13 @@
 
     // SVG Twin
     el.svgTwin = document.getElementById('live-twin-svg');
+    el.svgCompMotor = document.getElementById('svg-comp-motor');
+    el.svgCompMpu = document.getElementById('svg-comp-mpu');
+    el.svgMotorAlertWaves = document.getElementById('svg-motor-alert-waves');
+    el.svgMotorAlertCallout = document.getElementById('svg-motor-alert-callout');
+    el.svgMotorAlertVal = document.getElementById('svg-motor-alert-val');
+    el.svgBuzzerRing = document.getElementById('svg-buzzer-ring');
+    el.svgBuzzerBody = document.getElementById('svg-buzzer-body');
     el.motorRotor = document.getElementById('svg-motor-rotor');
     el.motorBody = document.getElementById('svg-motor-body');
     el.ledGreen = document.getElementById('svg-led-green');
@@ -164,13 +185,22 @@
     });
   }
 
+  // Numeric helper to avoid null.toFixed TypeError
+  function isNum(v) {
+    return typeof v === 'number' && Number.isFinite(v);
+  }
+
+  function fmt(v, decimals = 2, fallback = '--') {
+    return isNum(v) ? v.toFixed(decimals) : fallback;
+  }
+
   // ==========================================================================
   // Live Telemetry Polling
   // ==========================================================================
   async function fetchLiveTelemetry() {
     try {
-      const url = `/api/live/hardware?results=150&window=${encodeURIComponent(state.selectedWindow)}`;
-      const res = await fetch(url);
+      const url = `/api/live/hardware?results=250&window=${encodeURIComponent(state.selectedWindow)}`;
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 
       const data = await res.json();
@@ -260,46 +290,46 @@
     // Field 5: Vibration RMS (MPU6050)
     const vibe = latest.vibration_g;
     const vStats = stats.vibration_g || {};
-    if (el.kpiVib) el.kpiVib.textContent = vibe !== undefined && vibe !== null ? `${vibe.toFixed(4)} g` : 'No data yet';
+    if (el.kpiVib) el.kpiVib.textContent = isNum(vibe) ? `${vibe.toFixed(4)} g` : 'No data yet';
     if (el.kpiVibRange) {
-      el.kpiVibRange.textContent = vStats.min !== undefined ? `min ${vStats.min.toFixed(4)} • max ${vStats.max.toFixed(4)}` : 'min -- • max --';
+      el.kpiVibRange.textContent = (isNum(vStats.min) && isNum(vStats.max)) ? `min ${vStats.min.toFixed(4)} • max ${vStats.max.toFixed(4)}` : 'min -- • max --';
     }
     if (el.kpiVibTrend) {
       const rate = vStats.rate_of_change_per_hour;
-      el.kpiVibTrend.textContent = rate !== undefined ? `${rate >= 0 ? '+' : ''}${rate.toFixed(4)}/h` : '--';
-      el.kpiVibTrend.className = rate > 0.01 ? 'trend-indicator trend-up' : 'trend-indicator trend-neutral';
+      el.kpiVibTrend.textContent = isNum(rate) ? `${rate >= 0 ? '+' : ''}${rate.toFixed(4)}/h` : '--';
+      el.kpiVibTrend.className = (isNum(rate) && rate > 0.01) ? 'trend-indicator trend-up' : 'trend-indicator trend-neutral';
     }
 
     // Field 1: Ambient Temp (DHT11)
     const temp = latest.temperature_c;
     const tStats = stats.temperature_c || {};
-    if (el.kpiTemp) el.kpiTemp.textContent = temp !== undefined && temp !== null ? `${temp.toFixed(1)} °C` : 'No data yet';
+    if (el.kpiTemp) el.kpiTemp.textContent = isNum(temp) ? `${temp.toFixed(1)} °C` : 'No data yet';
     if (el.kpiTempRange) {
-      el.kpiTempRange.textContent = tStats.min !== undefined ? `min ${tStats.min.toFixed(1)} • max ${tStats.max.toFixed(1)}` : 'min -- • max --';
+      el.kpiTempRange.textContent = (isNum(tStats.min) && isNum(tStats.max)) ? `min ${tStats.min.toFixed(1)} • max ${tStats.max.toFixed(1)}` : 'min -- • max --';
     }
 
     // Field 2: Relative Humidity (DHT11)
     const hum = latest.humidity_pct;
     const hStats = stats.humidity_pct || {};
-    if (el.kpiHum) el.kpiHum.textContent = hum !== undefined && hum !== null ? `${hum.toFixed(1)} %` : 'No data yet';
+    if (el.kpiHum) el.kpiHum.textContent = isNum(hum) ? `${hum.toFixed(1)} %` : 'No data yet';
     if (el.kpiHumRange) {
-      el.kpiHumRange.textContent = hStats.min !== undefined ? `min ${hStats.min.toFixed(1)} • max ${hStats.max.toFixed(1)}` : 'min -- • max --';
+      el.kpiHumRange.textContent = (isNum(hStats.min) && isNum(hStats.max)) ? `min ${hStats.min.toFixed(1)} • max ${hStats.max.toFixed(1)}` : 'min -- • max --';
     }
 
     // Field 3: Secondary Temp
     const temp2 = latest.temp_secondary_c;
     const t2Stats = stats.temp_secondary_c || {};
-    if (el.kpiTemp2) el.kpiTemp2.textContent = temp2 !== undefined && temp2 !== null ? `${temp2.toFixed(2)} °C` : 'No data yet';
+    if (el.kpiTemp2) el.kpiTemp2.textContent = isNum(temp2) ? `${temp2.toFixed(2)} °C` : 'No data yet';
     if (el.kpiTemp2Range) {
-      el.kpiTemp2Range.textContent = t2Stats.min !== undefined ? `min ${t2Stats.min.toFixed(2)} • max ${t2Stats.max.toFixed(2)}` : 'min -- • max --';
+      el.kpiTemp2Range.textContent = (isNum(t2Stats.min) && isNum(t2Stats.max)) ? `min ${t2Stats.min.toFixed(2)} • max ${t2Stats.max.toFixed(2)}` : 'min -- • max --';
     }
 
     // Field 4: Pressure
     const press = latest.pressure_hpa;
     const pStats = stats.pressure_hpa || {};
-    if (el.kpiPress) el.kpiPress.textContent = press !== undefined && press !== null ? `${press.toFixed(2)} hPa` : 'No data yet';
+    if (el.kpiPress) el.kpiPress.textContent = isNum(press) ? `${press.toFixed(2)} hPa` : 'No data yet';
     if (el.kpiPressRange) {
-      el.kpiPressRange.textContent = pStats.min !== undefined ? `min ${pStats.min.toFixed(1)} • max ${pStats.max.toFixed(1)}` : 'min -- • max --';
+      el.kpiPressRange.textContent = (isNum(pStats.min) && isNum(pStats.max)) ? `min ${pStats.min.toFixed(1)} • max ${pStats.max.toFixed(1)}` : 'min -- • max --';
     }
 
     // Field 6: Motor Current (ACS712) - Auto activates when data arrives
@@ -345,7 +375,7 @@
     updateSubsystemBar(el.subVibScore, el.subVibBar, sub.vibration);
     updateSubsystemBar(el.subThermScore, el.subThermBar, sub.thermal);
     updateSubsystemBar(el.subEnvScore, el.subEnvBar, sub.environment);
-    if (sub.electrical !== null && sub.electrical !== undefined) {
+    if (isNum(sub.electrical)) {
       updateSubsystemBar(el.subElecScore, el.subElecBar, sub.electrical);
     } else {
       if (el.subElecScore) el.subElecScore.textContent = 'Awaiting Sensor';
@@ -354,23 +384,31 @@
 
     // RUL Card
     if (el.rulDisplay) {
-      const rulState = rul.rul_status || 'STABLE';
+      const rulState = rul.rul_status || 'STABLE_NO_DEGRADATION';
       const rulHours = rul.rul_hours;
-      if (rulState === 'STABLE') {
+      if (rulState === 'STABLE' || rulState === 'STABLE_NO_DEGRADATION') {
         el.rulDisplay.textContent = 'STABLE (No degradation trend)';
         el.rulDisplay.style.color = '#10b981';
-      } else if (rulState === 'DEGRADING') {
-        el.rulDisplay.textContent = `${rulHours !== null ? rulHours.toFixed(1) : '--'} Hours`;
-        el.rulDisplay.style.color = '#f59e0b';
+      } else if (rulState === 'DEGRADING' || rulState === 'CRITICAL') {
+        el.rulDisplay.textContent = isNum(rulHours) ? `${rulHours.toFixed(1)} Hours` : 'DEGRADING';
+        el.rulDisplay.style.color = rulState === 'CRITICAL' ? '#ef4444' : '#f59e0b';
       } else {
         el.rulDisplay.textContent = 'INSUFFICIENT DATA';
         el.rulDisplay.style.color = '#64748b';
       }
     }
-    if (el.rulSubtitle) el.rulSubtitle.textContent = rul.degradation_assessment || 'Physical limits safe';
+    if (el.rulSubtitle) {
+      el.rulSubtitle.textContent = rul.recommended_action || rul.degradation_assessment || 'Physical limits safe';
+    }
     if (el.rulConfidence) {
-      const ci = rul.confidence_interval_hours;
-      el.rulConfidence.textContent = ci ? `90% CI: [${ci[0].toFixed(1)} h, ${ci[1].toFixed(1)} h]` : '90% CI: N/A';
+      if (isNum(rul.ci_lower_hours) && isNum(rul.ci_upper_hours)) {
+        el.rulConfidence.textContent = `90% CI: [${rul.ci_lower_hours.toFixed(1)} h, ${rul.ci_upper_hours.toFixed(1)} h]`;
+      } else if (rul.confidence_interval_hours) {
+        const ci = rul.confidence_interval_hours;
+        el.rulConfidence.textContent = `90% CI: [${ci[0].toFixed(1)} h, ${ci[1].toFixed(1)} h]`;
+      } else {
+        el.rulConfidence.textContent = `Confidence: ${rul.confidence || 'N/A'} (${rul.samples_used || 0} samples)`;
+      }
     }
 
     // 4. Update SVG Twin State
@@ -408,8 +446,123 @@
   }
 
   // ==========================================================================
-  // SVG Digital Twin Interactions
+  // SVG Digital Twin & Motor/Buzzer Alert Interactions
   // ==========================================================================
+  function playAlertChime() {
+    if (!state.soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      [880, 660, 880].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+        gain.gain.setValueAtTime(0.08, now + idx * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.12);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.14);
+        osc.stop(now + idx * 0.14 + 0.12);
+      });
+    } catch (err) {
+      console.warn('Web Audio chime unavailable:', err);
+    }
+  }
+
+  function openMotorAlertInspector() {
+    const data = state.liveData || {};
+    if (el.svgTwin) {
+      el.svgTwin.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (el.compDetailCard) {
+      const latest = data.latest || {};
+      const vibStr = isNum(latest.vibration_g) ? `${latest.vibration_g.toFixed(4)} g` : '-- g';
+      const medVal = data.baseline?.vibration_g?.median;
+      el.compDetailName.textContent = '12V DC Motor + MPU6050 Alert';
+      el.compDetailRole.textContent = 'Abnormal vibration caught near motor assembly. Inspect shaft coupling, bench mounts, and MPU6050 I2C wiring.';
+      el.compDetailVal.textContent = `${vibStr} (Buzzer: ${latest.esp32_alert === 1 ? 'ON' : 'OFF'})`;
+      el.compDetailBaseline.textContent = `Median: ${isNum(medVal) ? medVal.toFixed(4) : '0.023'} g`;
+      el.compDetailHealth.textContent = `Vib Health: ${isNum(data.twin?.subsystems?.vibration) ? data.twin.subsystems.vibration.toFixed(1) : '--'}%`;
+      el.compDetailCard.style.display = 'block';
+    }
+  }
+
+  function updateMotorBuzzerAlert(isOnline, latest) {
+    const vibe = latest.vibration_g;
+    const buzzerOn = latest.esp32_alert === 1;
+    const anomOn = latest.esp32_anomaly === 1;
+    const highVib = isNum(vibe) && vibe >= 0.15;
+    const isAlert = buzzerOn || anomOn || highVib;
+
+    // 1. Highlight KPI cards
+    [el.cardKpiVib, el.cardKpiFlag7, el.cardKpiFlag8].forEach((card) => {
+      if (!card) return;
+      if (isAlert) card.classList.add('kpi-card-alert');
+      else card.classList.remove('kpi-card-alert');
+    });
+
+    // 2. Motor & MPU6050 visual shake + callout near motor
+    if (el.svgCompMotor) {
+      if (isAlert) el.svgCompMotor.classList.add('svg-shake-severe');
+      else el.svgCompMotor.classList.remove('svg-shake-severe');
+    }
+    if (el.svgCompMpu) {
+      if (isAlert) el.svgCompMpu.classList.add('svg-shake-mild');
+      else el.svgCompMpu.classList.remove('svg-shake-mild');
+    }
+    if (el.motorBody) {
+      el.motorBody.setAttribute('stroke', isAlert ? '#dc2626' : '#475569');
+      el.motorBody.setAttribute('stroke-width', isAlert ? '3.5' : '2');
+    }
+    if (el.svgMotorAlertWaves) {
+      el.svgMotorAlertWaves.setAttribute('opacity', isAlert ? '1' : '0');
+    }
+    if (el.svgMotorAlertCallout) {
+      el.svgMotorAlertCallout.setAttribute('opacity', isAlert ? '1' : '0');
+      el.svgMotorAlertCallout.style.pointerEvents = isAlert ? 'auto' : 'none';
+    }
+    if (el.svgMotorAlertVal) {
+      const vibText = isNum(vibe) ? `${vibe.toFixed(4)} g` : '-- g';
+      el.svgMotorAlertVal.textContent = `${buzzerOn ? 'BUZZER ON' : 'ANOMALY'} • ${vibText}`;
+    }
+    if (el.svgBuzzerRing) {
+      el.svgBuzzerRing.setAttribute('opacity', isAlert ? '1' : '0');
+      if (isAlert) el.svgBuzzerRing.classList.add('svg-pulse-glow');
+      else el.svgBuzzerRing.classList.remove('svg-pulse-glow');
+    }
+    if (el.svgBuzzerBody) {
+      el.svgBuzzerBody.setAttribute('fill', isAlert ? '#991b1b' : '#1e293b');
+    }
+
+    // 3. Alert Banner at top of Live Monitor
+    if (el.liveAlertBanner) {
+      const entryId = latest.entry_id;
+      const dismissedThisEntry = entryId && state.dismissedAlertEntryId === entryId;
+      if (isAlert && !dismissedThisEntry) {
+        el.liveAlertBanner.style.display = 'flex';
+        if (el.liveAlertTitle) {
+          el.liveAlertTitle.textContent = buzzerOn
+            ? 'BUZZER ACTIVE — Vibration Detection Caught Near 12V DC Motor'
+            : 'VIBRATION ANOMALY — Elevated Oscillation Caught Near Motor';
+        }
+        if (el.liveAlertDetail) {
+          const tsStr = latest.timestamp ? new Date(latest.timestamp).toLocaleTimeString() : '--';
+          const statusMsg = latest.status ? ` | Firmware: "${latest.status}"` : '';
+          el.liveAlertDetail.textContent = `MPU6050 RMS: ${isNum(vibe) ? vibe.toFixed(4) : '--'} g | Entry #${entryId || '--'} (${tsStr})${statusMsg}`;
+        }
+        if (entryId && state.lastChimeEntryId !== entryId) {
+          state.lastChimeEntryId = entryId;
+          playAlertChime();
+        }
+      } else {
+        el.liveAlertBanner.style.display = 'none';
+      }
+    }
+  }
+
   function updateSvgTwin(isOnline, latest, twin) {
     if (!el.svgTwin) return;
 
@@ -419,39 +572,42 @@
     }
 
     // Status LEDs on ESP32
-    const isAlert = latest.esp32_alert === 1 || latest.esp32_anomaly === 1;
+    const isAlert = latest.esp32_alert === 1 || latest.esp32_anomaly === 1 || (isNum(latest.vibration_g) && latest.vibration_g >= 0.15);
     if (el.ledGreen) {
       el.ledGreen.setAttribute('fill', isOnline && !isAlert ? '#22c55e' : '#94a3b8');
     }
     if (el.ledRed) {
-      el.ledRed.setAttribute('fill', isOnline && isAlert ? '#ef4444' : '#94a3b8');
-      el.ledRed.setAttribute('filter', isOnline && isAlert ? 'url(#glowRed)' : 'none');
+      el.ledRed.setAttribute('fill', isAlert ? '#ef4444' : '#94a3b8');
+      el.ledRed.setAttribute('filter', isAlert ? 'url(#glowRed)' : 'none');
     }
 
     // Buzzer Waves
     if (el.buzzerWave) {
-      el.buzzerWave.setAttribute('opacity', isOnline && isAlert ? '1' : '0');
+      el.buzzerWave.setAttribute('opacity', isAlert ? '1' : '0');
     }
 
     // Motor Rotation
     if (el.motorRotor) {
       if (isOnline) {
-        el.motorRotor.style.animation = 'spin 2s linear infinite';
+        el.motorRotor.style.animation = isAlert ? 'spin 0.8s linear infinite' : 'spin 2s linear infinite';
       } else {
         el.motorRotor.style.animation = 'none';
       }
     }
 
     // Live Readouts inside SVG
-    if (el.svgValVib && latest.vibration_g !== undefined) {
+    if (el.svgValVib && isNum(latest.vibration_g)) {
       el.svgValVib.textContent = `${latest.vibration_g.toFixed(4)} g`;
     }
-    if (el.svgValTemp && latest.temperature_c !== undefined) {
+    if (el.svgValTemp && isNum(latest.temperature_c)) {
       el.svgValTemp.textContent = `${latest.temperature_c.toFixed(1)}°C`;
     }
-    if (el.svgValHum && latest.humidity_pct !== undefined) {
+    if (el.svgValHum && isNum(latest.humidity_pct)) {
       el.svgValHum.textContent = `${latest.humidity_pct.toFixed(0)}%`;
     }
+
+    // Trigger buzzer / motor alert interaction
+    updateMotorBuzzerAlert(isOnline, latest);
   }
 
   function setupSvgClickDrawer() {
@@ -525,21 +681,134 @@
   }
 
   // ==========================================================================
-  // Canvas Chart Rendering (Pure HTML5 Canvas, zero build step)
+  // Interactive Canvas Chart Rendering + Hover Tooltips (Pure HTML5 Canvas)
   // ==========================================================================
-  function drawVibrationCanvas(canvas, series, baseline) {
+  function getChartTooltip() {
+    let tip = document.getElementById('chart-hover-tooltip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'chart-hover-tooltip';
+      tip.className = 'chart-tooltip';
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+
+  function hideChartTooltip() {
+    const tip = document.getElementById('chart-hover-tooltip');
+    if (tip) tip.style.display = 'none';
+  }
+
+  function positionChartTooltip(tip, clientX, clientY) {
+    tip.style.display = 'block';
+    const rect = tip.getBoundingClientRect();
+    const pad = 14;
+    let left = clientX + pad;
+    let top = clientY - rect.height - pad;
+    if (left + rect.width > window.innerWidth - 10) {
+      left = clientX - rect.width - pad;
+    }
+    if (top < 10) {
+      top = clientY + pad;
+    }
+    tip.style.left = `${Math.max(8, left)}px`;
+    tip.style.top = `${Math.max(8, top)}px`;
+  }
+
+  function bindCanvasHover(canvas) {
+    if (!canvas || canvas.dataset.hoverBound === '1') return;
+    canvas.dataset.hoverBound = '1';
+    canvas.style.cursor = 'crosshair';
+
+    canvas.addEventListener('mousemove', (e) => {
+      const cfg = canvas._hoverConfig;
+      if (!cfg || !cfg.count || cfg.count === 0) {
+        hideChartTooltip();
+        return;
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const relX = e.clientX - rect.left;
+      const ratio = Math.max(0, Math.min(1, (relX - cfg.padLeft) / (cfg.plotW || 1)));
+      const idx = Math.min(cfg.count - 1, Math.max(0, Math.round(ratio * (cfg.count - 1))));
+
+      if (cfg.lastIdx !== idx) {
+        cfg.lastIdx = idx;
+        cfg.redraw(idx);
+      }
+
+      const tipData = cfg.getTooltip(idx);
+      if (!tipData) {
+        hideChartTooltip();
+        return;
+      }
+
+      const tip = getChartTooltip();
+      const rowsHtml = tipData.rows.map((r) => `
+        <div class="chart-tooltip-row">
+          <span class="chart-tooltip-label">
+            <span class="chart-tooltip-dot" style="background: ${r.color};"></span>
+            ${r.label}
+          </span>
+          <span class="chart-tooltip-val">${r.value}</span>
+        </div>
+      `).join('');
+
+      tip.innerHTML = `
+        <div class="chart-tooltip-time">${tipData.title}</div>
+        ${rowsHtml}
+        ${tipData.footer ? `<div style="margin-top:4px;font-size:10px;color:#fca5a5;">${tipData.footer}</div>` : ''}
+      `;
+      positionChartTooltip(tip, e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('mouseleave', () => {
+      const cfg = canvas._hoverConfig;
+      if (cfg && cfg.lastIdx !== null) {
+        cfg.lastIdx = null;
+        cfg.redraw(null);
+      }
+      hideChartTooltip();
+    });
+  }
+
+  function drawCrosshair(ctx, x, padTop, plotH) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, padTop);
+    ctx.lineTo(x, padTop + plotH);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHighlightDot(ctx, x, y, color) {
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawVibrationCanvas(canvas, series, baseline, hoverIdx = null) {
     if (!canvas || !series || series.length === 0) return;
+    bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width = canvas.parentElement.clientWidth || 400;
     const h = canvas.height = 180;
-
     ctx.clearRect(0, 0, w, h);
 
-    const values = series.map((s) => s.vibration_g || 0.02);
+    const values = series.map((s) => isNum(s.vibration_g) ? s.vibration_g : 0.02);
     const minVal = 0.0;
     const maxVal = Math.max(0.25, Math.max(...values) * 1.15);
 
-    const padLeft = 40;
+    const padLeft = 44;
     const padRight = 15;
     const padTop = 15;
     const padBottom = 25;
@@ -559,11 +828,11 @@
       const labelVal = maxVal - (maxVal / 4) * i;
       ctx.fillStyle = '#94a3b8';
       ctx.font = '10px JetBrains Mono';
-      ctx.fillText(labelVal.toFixed(3), 5, y + 3);
+      ctx.fillText(labelVal.toFixed(3), 4, y + 3);
     }
 
     // Baseline Band (Median ± 3 MAD)
-    if (baseline && baseline.median !== undefined && baseline.mad !== undefined) {
+    if (baseline && isNum(baseline.median) && isNum(baseline.mad)) {
       const med = baseline.median;
       const bandTopVal = Math.min(maxVal, med + 3 * baseline.mad);
       const bandBotVal = Math.max(minVal, med - 3 * baseline.mad);
@@ -586,7 +855,7 @@
 
     // Safety threshold line (0.25 g)
     const yThreshold = padTop + plotH * (1 - (0.25 - minVal) / (maxVal - minVal));
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
     ctx.setLineDash([2, 2]);
     ctx.beginPath();
     ctx.moveTo(padLeft, yThreshold);
@@ -609,7 +878,7 @@
     // Anomaly points
     for (let i = 0; i < series.length; i++) {
       const s = series[i];
-      if (s.vibration_g > 0.10 || s.esp32_anomaly === 1) {
+      if (values[i] > 0.10 || s.esp32_anomaly === 1 || s.esp32_alert === 1) {
         const x = padLeft + (plotW / (series.length - 1 || 1)) * i;
         const y = padTop + plotH * (1 - (values[i] - minVal) / (maxVal - minVal));
         ctx.fillStyle = '#ef4444';
@@ -618,28 +887,59 @@
         ctx.fill();
       }
     }
+
+    // Crosshair on hover
+    if (hoverIdx !== null && series[hoverIdx]) {
+      const x = padLeft + (plotW / (series.length - 1 || 1)) * hoverIdx;
+      const y = padTop + plotH * (1 - (values[hoverIdx] - minVal) / (maxVal - minVal));
+      drawCrosshair(ctx, x, padTop, plotH);
+      drawHighlightDot(ctx, x, y, values[hoverIdx] > 0.10 ? '#ef4444' : '#2563eb');
+    }
+
+    canvas._hoverConfig = {
+      count: series.length,
+      padLeft,
+      plotW,
+      lastIdx: hoverIdx,
+      redraw: (idx) => drawVibrationCanvas(canvas, series, baseline, idx),
+      getTooltip: (idx) => {
+        const s = series[idx];
+        const ts = s.timestamp ? new Date(s.timestamp).toLocaleString() : '--';
+        const footer = (s.esp32_alert === 1 || s.esp32_anomaly === 1)
+          ? `ESP32 Alert Active (F7=${s.esp32_anomaly || 0}, F8=${s.esp32_alert || 0})`
+          : '';
+        return {
+          title: `Entry #${s.entry_id || idx + 1} • ${ts}`,
+          rows: [
+            { label: 'Vibration RMS', value: `${fmt(s.vibration_g, 4)} g`, color: '#2563eb' },
+            { label: 'Baseline Median', value: `${fmt(baseline?.median, 4)} g`, color: '#94a3b8' },
+          ],
+          footer,
+        };
+      },
+    };
   }
 
-  function drawEnvironmentCanvas(canvas, series) {
+  function drawEnvironmentCanvas(canvas, series, hoverIdx = null) {
     if (!canvas || !series || series.length === 0) return;
+    bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width = canvas.parentElement.clientWidth || 400;
     const h = canvas.height = 180;
-
     ctx.clearRect(0, 0, w, h);
 
-    const temps = series.map((s) => s.temperature_c || 24);
-    const hums = series.map((s) => s.humidity_pct || 65);
+    const temps = series.map((s) => isNum(s.temperature_c) ? s.temperature_c : 24);
+    const hums = series.map((s) => isNum(s.humidity_pct) ? s.humidity_pct : 65);
 
-    const padLeft = 35;
-    const padRight = 35;
+    const padLeft = 38;
+    const padRight = 38;
     const padTop = 15;
     const padBottom = 25;
     const plotW = w - padLeft - padRight;
     const plotH = h - padTop - padBottom;
 
     // Grid
-    ctx.strokeStyle = '#f8fafc';
+    ctx.strokeStyle = '#f1f5f9';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
       const y = padTop + (plotH / 4) * i;
@@ -649,29 +949,27 @@
       ctx.stroke();
     }
 
-    // Temperature (Red/Orange, Left Axis 15 - 35°C)
-    const tMin = 15;
-    const tMax = 35;
+    const tMin = Math.floor(Math.min(15, ...temps) - 1);
+    const tMax = Math.ceil(Math.max(35, ...temps) + 1);
     ctx.strokeStyle = '#f97316';
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let i = 0; i < series.length; i++) {
       const x = padLeft + (plotW / (series.length - 1 || 1)) * i;
-      const y = padTop + plotH * (1 - (temps[i] - tMin) / (tMax - tMin));
+      const y = padTop + plotH * (1 - (temps[i] - tMin) / (tMax - tMin || 1));
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
 
-    // Humidity (Blue/Cyan, Right Axis 40 - 100%)
-    const hMin = 40;
-    const hMax = 100;
+    const hMin = Math.floor(Math.min(40, ...hums) - 2);
+    const hMax = Math.ceil(Math.max(90, ...hums) + 2);
     ctx.strokeStyle = '#06b6d4';
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let i = 0; i < series.length; i++) {
       const x = padLeft + (plotW / (series.length - 1 || 1)) * i;
-      const y = padTop + plotH * (1 - (hums[i] - hMin) / (hMax - hMin));
+      const y = padTop + plotH * (1 - (hums[i] - hMin) / (hMax - hMin || 1));
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
@@ -680,32 +978,72 @@
     // Axis Labels
     ctx.font = '10px JetBrains Mono';
     ctx.fillStyle = '#f97316';
-    ctx.fillText(`${tMax}°C`, 5, padTop + 8);
-    ctx.fillText(`${tMin}°C`, 5, padTop + plotH);
+    ctx.fillText(`${tMax}°C`, 4, padTop + 8);
+    ctx.fillText(`${tMin}°C`, 4, padTop + plotH);
 
     ctx.fillStyle = '#06b6d4';
-    ctx.fillText(`${hMax}%`, w - 30, padTop + 8);
-    ctx.fillText(`${hMin}%`, w - 30, padTop + plotH);
+    ctx.fillText(`${hMax}%`, w - 34, padTop + 8);
+    ctx.fillText(`${hMin}%`, w - 34, padTop + plotH);
+
+    if (hoverIdx !== null && series[hoverIdx]) {
+      const x = padLeft + (plotW / (series.length - 1 || 1)) * hoverIdx;
+      const yT = padTop + plotH * (1 - (temps[hoverIdx] - tMin) / (tMax - tMin || 1));
+      const yH = padTop + plotH * (1 - (hums[hoverIdx] - hMin) / (hMax - hMin || 1));
+      drawCrosshair(ctx, x, padTop, plotH);
+      drawHighlightDot(ctx, x, yT, '#f97316');
+      drawHighlightDot(ctx, x, yH, '#06b6d4');
+    }
+
+    canvas._hoverConfig = {
+      count: series.length,
+      padLeft,
+      plotW,
+      lastIdx: hoverIdx,
+      redraw: (idx) => drawEnvironmentCanvas(canvas, series, idx),
+      getTooltip: (idx) => {
+        const s = series[idx];
+        const ts = s.timestamp ? new Date(s.timestamp).toLocaleString() : '--';
+        return {
+          title: `Entry #${s.entry_id || idx + 1} • ${ts}`,
+          rows: [
+            { label: 'Temperature', value: `${fmt(s.temperature_c, 1)} °C`, color: '#f97316' },
+            { label: 'Humidity', value: `${fmt(s.humidity_pct, 1)} % RH`, color: '#06b6d4' },
+          ],
+        };
+      },
+    };
   }
 
-  function drawUnconfirmedCanvas(canvas, series) {
+  function drawUnconfirmedCanvas(canvas, series, hoverIdx = null) {
     if (!canvas || !series || series.length === 0) return;
+    bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width = canvas.parentElement.clientWidth || 400;
     const h = canvas.height = 180;
     ctx.clearRect(0, 0, w, h);
 
-    const pVals = series.map((s) => s.pressure_hpa || 994);
-    const padLeft = 45;
-    const padRight = 15;
+    const pVals = series.map((s) => isNum(s.pressure_hpa) ? s.pressure_hpa : 994);
+    const t2Vals = series.map((s) => isNum(s.temp_secondary_c) ? s.temp_secondary_c : 24);
+    const padLeft = 52;
+    const padRight = 38;
     const padTop = 15;
     const padBottom = 25;
     const plotW = w - padLeft - padRight;
     const plotH = h - padTop - padBottom;
 
+    // Grid
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = padTop + (plotH / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(w - padRight, y);
+      ctx.stroke();
+    }
+
     const minP = Math.floor(Math.min(...pVals) - 1);
     const maxP = Math.ceil(Math.max(...pVals) + 1);
-
     ctx.strokeStyle = '#8b5cf6';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -717,14 +1055,60 @@
     }
     ctx.stroke();
 
-    ctx.fillStyle = '#8b5cf6';
+    const minT2 = Math.floor(Math.min(...t2Vals) - 1);
+    const maxT2 = Math.ceil(Math.max(...t2Vals) + 1);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i < series.length; i++) {
+      const x = padLeft + (plotW / (series.length - 1 || 1)) * i;
+      const y = padTop + plotH * (1 - (t2Vals[i] - minT2) / (maxT2 - minT2 || 1));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
     ctx.font = '10px JetBrains Mono';
-    ctx.fillText(`${maxP} hPa`, 5, padTop + 8);
-    ctx.fillText(`${minP} hPa`, 5, padTop + plotH);
+    ctx.fillStyle = '#8b5cf6';
+    ctx.fillText(`${maxP}hPa`, 3, padTop + 8);
+    ctx.fillText(`${minP}hPa`, 3, padTop + plotH);
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillText(`${maxT2}°C`, w - 34, padTop + 8);
+    ctx.fillText(`${minT2}°C`, w - 34, padTop + plotH);
+
+    if (hoverIdx !== null && series[hoverIdx]) {
+      const x = padLeft + (plotW / (series.length - 1 || 1)) * hoverIdx;
+      const yP = padTop + plotH * (1 - (pVals[hoverIdx] - minP) / (maxP - minP || 1));
+      const yT = padTop + plotH * (1 - (t2Vals[hoverIdx] - minT2) / (maxT2 - minT2 || 1));
+      drawCrosshair(ctx, x, padTop, plotH);
+      drawHighlightDot(ctx, x, yP, '#8b5cf6');
+      drawHighlightDot(ctx, x, yT, '#f59e0b');
+    }
+
+    canvas._hoverConfig = {
+      count: series.length,
+      padLeft,
+      plotW,
+      lastIdx: hoverIdx,
+      redraw: (idx) => drawUnconfirmedCanvas(canvas, series, idx),
+      getTooltip: (idx) => {
+        const s = series[idx];
+        const ts = s.timestamp ? new Date(s.timestamp).toLocaleString() : '--';
+        return {
+          title: `Entry #${s.entry_id || idx + 1} • ${ts}`,
+          rows: [
+            { label: 'Field 4 (Pressure?)', value: `${fmt(s.pressure_hpa, 2)} hPa`, color: '#8b5cf6' },
+            { label: 'Field 3 (Temp 2?)', value: `${fmt(s.temp_secondary_c, 2)} °C`, color: '#f59e0b' },
+          ],
+        };
+      },
+    };
   }
 
-  function drawCurrentCanvas(canvas, series) {
+  function drawCurrentCanvas(canvas, series, hoverIdx = null) {
     if (!canvas) return;
+    bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width = canvas.parentElement.clientWidth || 400;
     const h = canvas.height = 180;
@@ -733,6 +1117,7 @@
     const hasData = series.some((s) => s.current_a !== null && s.current_a !== undefined && !isNaN(Number(s.current_a)));
 
     if (!hasData) {
+      canvas._hoverConfig = { count: 0 };
       ctx.fillStyle = '#94a3b8';
       ctx.font = '12px Inter';
       ctx.textAlign = 'center';
@@ -743,10 +1128,9 @@
       return;
     }
 
-    // If current data exists, draw live amperage line
     const vals = series.map((s) => Number(s.current_a || 0));
     const maxC = Math.max(1.0, Math.max(...vals) * 1.2);
-    const padLeft = 35;
+    const padLeft = 38;
     const padRight = 15;
     const padTop = 15;
     const padBottom = 25;
@@ -766,18 +1150,44 @@
 
     ctx.fillStyle = '#10b981';
     ctx.font = '10px JetBrains Mono';
-    ctx.fillText(`${maxC.toFixed(1)} A`, 5, padTop + 8);
-    ctx.fillText('0.0 A', 5, padTop + plotH);
+    ctx.fillText(`${maxC.toFixed(1)} A`, 4, padTop + 8);
+    ctx.fillText('0.0 A', 4, padTop + plotH);
+
+    if (hoverIdx !== null && series[hoverIdx]) {
+      const x = padLeft + (plotW / (series.length - 1 || 1)) * hoverIdx;
+      const y = padTop + plotH * (1 - vals[hoverIdx] / maxC);
+      drawCrosshair(ctx, x, padTop, plotH);
+      drawHighlightDot(ctx, x, y, '#10b981');
+    }
+
+    canvas._hoverConfig = {
+      count: series.length,
+      padLeft,
+      plotW,
+      lastIdx: hoverIdx,
+      redraw: (idx) => drawCurrentCanvas(canvas, series, idx),
+      getTooltip: (idx) => {
+        const s = series[idx];
+        const ts = s.timestamp ? new Date(s.timestamp).toLocaleString() : '--';
+        return {
+          title: `Entry #${s.entry_id || idx + 1} • ${ts}`,
+          rows: [
+            { label: 'Motor Current', value: `${fmt(Number(s.current_a), 2)} A`, color: '#10b981' },
+          ],
+        };
+      },
+    };
   }
 
-  function drawHealthCanvas(canvas, series) {
+  function drawHealthCanvas(canvas, series, hoverIdx = null) {
     if (!canvas || !series || series.length === 0) return;
+    bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width = canvas.parentElement.clientWidth || 800;
     const h = canvas.height = 140;
     ctx.clearRect(0, 0, w, h);
 
-    const padLeft = 35;
+    const padLeft = 38;
     const padRight = 15;
     const padTop = 15;
     const padBottom = 20;
@@ -803,7 +1213,7 @@
     ctx.setLineDash([]);
 
     // Health Index Line
-    const his = series.map((s) => s.health_index !== undefined ? s.health_index : 100);
+    const his = series.map((s) => isNum(s.health_index) ? s.health_index : 100);
     ctx.strokeStyle = '#059669';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -817,14 +1227,42 @@
 
     ctx.fillStyle = '#64748b';
     ctx.font = '10px JetBrains Mono';
-    ctx.fillText('100%', 5, padTop + 8);
-    ctx.fillText('60%', 5, yWarn + 3);
-    ctx.fillText('30%', 5, yFail + 3);
-    ctx.fillText('0%', 5, padTop + plotH);
+    ctx.fillText('100%', 4, padTop + 8);
+    ctx.fillText('60%', 4, yWarn + 3);
+    ctx.fillText('30%', 4, yFail + 3);
+    ctx.fillText('0%', 4, padTop + plotH);
+
+    if (hoverIdx !== null && series[hoverIdx]) {
+      const x = padLeft + (plotW / (series.length - 1 || 1)) * hoverIdx;
+      const y = padTop + plotH * (1 - his[hoverIdx] / 100);
+      drawCrosshair(ctx, x, padTop, plotH);
+      drawHighlightDot(ctx, x, y, his[hoverIdx] >= 70 ? '#059669' : '#ef4444');
+    }
+
+    canvas._hoverConfig = {
+      count: series.length,
+      padLeft,
+      plotW,
+      lastIdx: hoverIdx,
+      redraw: (idx) => drawHealthCanvas(canvas, series, idx),
+      getTooltip: (idx) => {
+        const s = series[idx];
+        const ts = s.timestamp ? new Date(s.timestamp).toLocaleString() : '--';
+        return {
+          title: `Entry #${s.entry_id || idx + 1} • ${ts}`,
+          rows: [
+            { label: 'Health Index', value: `${fmt(s.health_index, 1)} / 100`, color: '#059669' },
+            { label: 'Vibration Health', value: `${fmt(s.vibration_health, 1)}%`, color: '#2563eb' },
+            { label: 'Thermal Health', value: `${fmt(s.thermal_health, 1)}%`, color: '#f97316' },
+          ],
+        };
+      },
+    };
   }
 
-  function drawFlLossCanvas(canvas, strategies) {
+  function drawFlLossCanvas(canvas, strategies, hoverIdx = null) {
     if (!canvas || !strategies) return;
+    bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width = canvas.parentElement.clientWidth || 700;
     const h = canvas.height = 150;
@@ -837,18 +1275,19 @@
       'DP-FedAvg': '#7928ca',
     };
 
-    const padLeft = 45;
-    const padRight = 120;
+    const padLeft = 48;
+    const padRight = 135;
     const padTop = 15;
     const padBottom = 25;
     const plotW = w - padLeft - padRight;
     const plotH = h - padTop - padBottom;
 
-    // Find max loss
     let maxLoss = 0.05;
+    let maxRounds = 0;
     Object.values(strategies).forEach((st) => {
       if (st.round_losses) {
         maxLoss = Math.max(maxLoss, Math.max(...st.round_losses));
+        maxRounds = Math.max(maxRounds, st.round_losses.length);
       }
     });
 
@@ -869,6 +1308,12 @@
       }
       ctx.stroke();
 
+      if (hoverIdx !== null && isNum(losses[hoverIdx])) {
+        const hx = padLeft + (plotW / (losses.length - 1 || 1)) * hoverIdx;
+        const hy = padTop + plotH * (1 - losses[hoverIdx] / maxLoss);
+        drawHighlightDot(ctx, hx, hy, color);
+      }
+
       // Legend entry
       ctx.fillStyle = color;
       ctx.fillRect(w - padRight + 10, legendY, 10, 10);
@@ -878,10 +1323,33 @@
       legendY += 18;
     });
 
+    if (hoverIdx !== null && maxRounds > 1) {
+      const x = padLeft + (plotW / (maxRounds - 1 || 1)) * hoverIdx;
+      drawCrosshair(ctx, x, padTop, plotH);
+    }
+
     ctx.fillStyle = '#94a3b8';
     ctx.font = '10px JetBrains Mono';
-    ctx.fillText(maxLoss.toFixed(4), 5, padTop + 8);
-    ctx.fillText('0.0000', 5, padTop + plotH);
+    ctx.fillText(maxLoss.toFixed(4), 4, padTop + 8);
+    ctx.fillText('0.0000', 4, padTop + plotH);
+
+    canvas._hoverConfig = {
+      count: maxRounds,
+      padLeft,
+      plotW,
+      lastIdx: hoverIdx,
+      redraw: (idx) => drawFlLossCanvas(canvas, strategies, idx),
+      getTooltip: (idx) => ({
+        title: `Round / Epoch #${idx + 1}`,
+        rows: Object.entries(strategies)
+          .filter(([, st]) => st.round_losses && isNum(st.round_losses[idx]))
+          .map(([name, st]) => ({
+            label: name,
+            value: `${st.round_losses[idx].toFixed(5)} MSE`,
+            color: colors[name] || '#0f172a',
+          })),
+      }),
+    };
   }
 
   // ==========================================================================
@@ -894,16 +1362,26 @@
       return;
     }
 
-    const rows = events.map((ev) => {
-      const ts = ev.start_timestamp ? new Date(ev.start_timestamp).toLocaleTimeString() : '--';
-      const sevBadge = ev.severity === 'CRITICAL' ? '<span class="badge badge-critical">CRITICAL</span>' : '<span class="badge badge-warning">WARNING</span>';
+    const rows = events.slice().reverse().map((ev) => {
+      const startIso = ev.start_time || ev.start_timestamp;
+      const ts = startIso ? new Date(startIso).toLocaleString() : '--';
+      const severity = ev.primary_severity || ev.severity || 'WARNING';
+      const sevBadge = severity === 'CRITICAL'
+        ? '<span class="badge badge-critical">CRITICAL</span>'
+        : '<span class="badge badge-warning">WARNING</span>';
+      const methods = (ev.methods_fired || ev.methods || ['Statistical']).join(', ');
+      const peakVal = isNum(ev.peak_vibration_g)
+        ? `${ev.peak_vibration_g.toFixed(4)} g`
+        : (isNum(ev.peak_value) ? ev.peak_value.toFixed(4) : '--');
+      const flagText = ev.esp32_alerted ? 'ESP32 Alerted (F7/F8=1)' : 'Normal (F7/F8=0)';
+      const sensorName = ev.sensor || `vibration_g (${ev.episode_id || 'EP'})`;
       return `
         <tr>
           <td class="font-mono">${ts}</td>
-          <td><strong>${ev.sensor}</strong></td>
-          <td>${ev.methods?.join(', ') || 'Statistical'}</td>
-          <td class="font-mono">${ev.peak_value?.toFixed(4) || '--'}</td>
-          <td class="font-mono">F7:${ev.esp32_anomaly || 0} / F8:${ev.esp32_alert || 0}</td>
+          <td><strong>${sensorName}</strong></td>
+          <td>${methods}</td>
+          <td class="font-mono">${peakVal}</td>
+          <td class="font-mono">${flagText}</td>
           <td>${sevBadge}</td>
         </tr>
       `;
@@ -917,14 +1395,14 @@
   async function fetchAnalysisData() {
     try {
       // 1. Fetch ML model inference & federated metrics
-      const modelRes = await fetch('/api/analysis/model');
+      const modelRes = await fetch('/api/analysis/model', { cache: 'no-store' });
       if (modelRes.ok) {
         state.modelData = await modelRes.json();
         renderAnalysisModel(state.modelData);
       }
 
       // 2. Fetch stats & correlations
-      const statsRes = await fetch(`/api/analysis/stats?window=${encodeURIComponent(state.selectedWindow)}`);
+      const statsRes = await fetch(`/api/analysis/stats?window=${encodeURIComponent(state.selectedWindow)}`, { cache: 'no-store' });
       if (statsRes.ok) {
         state.statsData = await statsRes.json();
         renderAnalysisStats(state.statsData);
@@ -1008,21 +1486,24 @@
   function renderAnalysisStats(data) {
     if (!data) return;
     const stats = data.stats || {};
+    const baseline = data.baseline || {};
 
     // 1. Descriptive Stats Table
     if (el.statsTableBody) {
       const rows = Object.entries(stats).map(([sensor, st]) => {
+        const b = baseline[sensor] || {};
+        const madVal = isNum(st.mad) ? st.mad : b.mad;
         return `
           <tr>
             <td><strong>${sensor}</strong></td>
-            <td class="font-mono">${st.mean !== undefined ? st.mean.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.std !== undefined ? st.std.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.median !== undefined ? st.median.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.mad !== undefined ? st.mad.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.min !== undefined ? st.min.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.max !== undefined ? st.max.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.p95 !== undefined ? st.p95.toFixed(3) : '--'}</td>
-            <td class="font-mono">${st.rate_of_change_per_hour !== undefined ? st.rate_of_change_per_hour.toFixed(4) : '--'}</td>
+            <td class="font-mono">${fmt(st.mean, 3)}</td>
+            <td class="font-mono">${fmt(st.std, 3)}</td>
+            <td class="font-mono">${fmt(st.median !== undefined ? st.median : st.p50, 3)}</td>
+            <td class="font-mono">${fmt(madVal, 4)}</td>
+            <td class="font-mono">${fmt(st.min, 3)}</td>
+            <td class="font-mono">${fmt(st.max, 3)}</td>
+            <td class="font-mono">${fmt(st.p95, 3)}</td>
+            <td class="font-mono">${fmt(st.rate_of_change_per_hour, 4)}</td>
           </tr>
         `;
       });
@@ -1036,14 +1517,18 @@
         if (c.status === 'insufficient_data') {
           return `<div class="correlation-item"><span style="font-weight:600;">${pair}:</span> <span style="color:#94a3b8;">Insufficient samples for significant correlation</span></div>`;
         }
+        const pr = isNum(c.pearson_r) ? c.pearson_r : c.pearson?.r;
+        const pp = isNum(c.pearson_p) ? c.pearson_p : c.pearson?.p_value;
+        const sr = isNum(c.spearman_rho) ? c.spearman_rho : c.spearman?.rho;
+        const nSamples = c.sample_size ?? c.sample_count ?? '--';
         return `
           <div class="correlation-item">
             <div class="correlation-header">
               <span style="font-weight: 600;">${pair}</span>
-              <span class="font-mono">r = ${c.pearson?.r?.toFixed(3) || '--'}</span>
+              <span class="font-mono">r = ${fmt(pr, 3)}</span>
             </div>
             <div class="correlation-detail">
-              Spearman &rho; = ${c.spearman?.rho?.toFixed(3) || '--'} &bull; p-val = ${c.pearson?.p_value?.toExponential(2) || '--'} (n = ${c.sample_count})
+              Spearman &rho; = ${fmt(sr, 3)} &bull; p-val = ${isNum(pp) ? pp.toExponential(2) : '--'} (n = ${nSamples})
             </div>
           </div>
         `;
@@ -1054,17 +1539,23 @@
     // 3. Data Quality
     const dq = data.data_quality || {};
     if (el.dqContainer) {
+      const gapCount = dq.gap_count ?? dq.gaps_count ?? 0;
+      const missingMap = dq.missing_rates_pct || {};
+      const missingSummary = Object.keys(missingMap).length > 0
+        ? `Vib ${fmt(missingMap.vibration_g, 1)}%, Temp ${fmt(missingMap.temperature_c, 1)}%, Curr ${fmt(missingMap.current_a, 1)}%`
+        : `${fmt(dq.missing_rate_pct ?? 0, 1)}%`;
+      const noteText = dq.dht11_quantisation_note || dq.notes || 'DHT11 quantization: 0.1°C / 1% RH resolution. Sampling interval ~20s satisfies Nyquist criteria for thermal/vibration RMS envelopes.';
       el.dqContainer.innerHTML = `
         <div class="dq-metric-row">
           <span>Telemetry Gap Count:</span>
-          <strong class="font-mono">${dq.gaps_count || 0}</strong>
+          <strong class="font-mono">${gapCount}</strong>
         </div>
         <div class="dq-metric-row">
           <span>Missing Rate:</span>
-          <strong class="font-mono">${dq.missing_rate_pct !== undefined ? dq.missing_rate_pct.toFixed(1) : 0}%</strong>
+          <strong class="font-mono">${missingSummary}</strong>
         </div>
         <div class="dq-note-box">
-          ${dq.notes || 'DHT11 quantization: 0.1°C / 1% RH resolution. Sampling interval ~20s satisfies Nyquist criteria for thermal/vibration RMS envelopes.'}
+          ${noteText}
         </div>
       `;
     }
@@ -1227,6 +1718,40 @@
         triggerFederatedRetrain();
       });
     }
+
+    if (el.btnToggleSound) {
+      el.btnToggleSound.addEventListener('click', () => {
+        state.soundEnabled = !state.soundEnabled;
+        el.btnToggleSound.innerHTML = state.soundEnabled ? '&#128266; Chime On' : '&#128263; Chime Off';
+        if (state.soundEnabled) playAlertChime();
+      });
+    }
+
+    if (el.btnLocateMotorAlert) {
+      el.btnLocateMotorAlert.addEventListener('click', () => {
+        openMotorAlertInspector();
+      });
+    }
+
+    if (el.svgMotorAlertCallout) {
+      el.svgMotorAlertCallout.addEventListener('click', () => {
+        openMotorAlertInspector();
+      });
+    }
+
+    if (el.btnDismissAlert) {
+      el.btnDismissAlert.addEventListener('click', () => {
+        state.dismissedAlertEntryId = state.liveData?.latest?.entry_id || null;
+        if (el.liveAlertBanner) el.liveAlertBanner.style.display = 'none';
+      });
+    }
+
+    window.addEventListener('resize', () => {
+      if (state.liveData) renderLiveTelemetry(state.liveData);
+      if (state.activeTab === 'tab-analysis' && state.modelData?.federated_benchmark?.strategies) {
+        drawFlLossCanvas(el.canvasFlLoss, state.modelData.federated_benchmark.strategies);
+      }
+    });
 
     // SVG click drawer
     setupSvgClickDrawer();

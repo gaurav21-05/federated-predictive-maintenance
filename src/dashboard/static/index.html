@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=2.0">
+  <link rel="stylesheet" href="/static/style.css?v=2.2">
 </head>
 <body>
   <div class="app-layout">
@@ -84,20 +84,41 @@
             <span class="font-mono" style="font-size: 11px; color: #94a3b8; margin-left: 8px;">Sample Age: <span id="live-sample-age">--</span> &bull; Updated: <span id="live-last-updated">--</span></span>
           </div>
           <div class="ribbon-group">
-            <span class="ribbon-label">Window:</span>
+            <span class="ribbon-label">Poll: <strong class="font-mono" style="color: #059669;">5s</strong></span>
+            <span class="ribbon-label" style="margin-left: 6px;">Window:</span>
             <select id="live-window-select" class="select-input" style="padding: 4px 10px; font-size: 12px;">
               <option value="all" selected>All Telemetry</option>
               <option value="24h">Last 24 Hours</option>
               <option value="1h">Last 1 Hour</option>
             </select>
+            <button class="btn btn-secondary" id="btn-toggle-sound" style="padding: 4px 10px; font-size: 12px;" title="Toggle alert audio chime when buzzer activates">&#128263; Chime Off</button>
             <button class="btn btn-secondary" id="btn-live-refresh" style="padding: 4px 12px; font-size: 12px;">&#8635; Refresh</button>
             <button class="btn btn-primary" id="btn-live-export" style="padding: 4px 12px; font-size: 12px;">&darr; Export CSV</button>
           </div>
         </div>
 
+        <!-- Interactive Buzzer & Motor Vibration Alert Banner -->
+        <div id="live-alert-banner" class="live-alert-banner" style="display: none;" role="alert">
+          <div class="live-alert-left">
+            <div class="live-alert-icon">!</div>
+            <div>
+              <div style="font-weight: 700; font-size: 13px; color: #991b1b;" id="live-alert-title">
+                BUZZER &amp; VIBRATION ALERT — Abnormal vibration detected near 12V DC Motor
+              </div>
+              <div style="font-size: 12px; color: #7f1d1d;" id="live-alert-detail">
+                Checking sensor payload...
+              </div>
+            </div>
+          </div>
+          <div class="live-alert-actions">
+            <button class="btn btn-primary" id="btn-locate-motor-alert" style="background: #dc2626; border-color: #dc2626; padding: 5px 12px; font-size: 12px;">Inspect Motor &amp; MPU6050</button>
+            <button class="btn btn-secondary" id="btn-dismiss-alert" style="padding: 5px 10px; font-size: 12px;">Dismiss</button>
+          </div>
+        </div>
+
         <!-- Live KPI Cards Grid (8 Real Channels) -->
         <div class="live-kpi-grid">
-          <div class="live-kpi-card">
+          <div class="live-kpi-card" id="card-kpi-vib">
             <div class="kpi-title">Vibration RMS (MPU6050)</div>
             <div class="kpi-value" id="live-kpi-vib">--</div>
             <div class="kpi-subtext">
@@ -153,14 +174,14 @@
               <span id="live-kpi-curr-sub">Awaiting field6 data</span>
             </div>
           </div>
-          <div class="live-kpi-card">
+          <div class="live-kpi-card" id="card-kpi-flag7">
             <div class="kpi-title">ESP32 Anomaly Flag (F7)</div>
             <div class="kpi-value font-mono" id="live-kpi-flag7">--</div>
             <div class="kpi-subtext">
               <span id="live-kpi-flag7-sub">Firmware edge flag</span>
             </div>
           </div>
-          <div class="live-kpi-card">
+          <div class="live-kpi-card" id="card-kpi-flag8">
             <div class="kpi-title">ESP32 Buzzer/Alert (F8)</div>
             <div class="kpi-value font-mono" id="live-kpi-flag8">--</div>
             <div class="kpi-subtext">
@@ -258,8 +279,13 @@
                   <text x="510" y="215" fill="#f8fafc" font-size="9" font-family="Inter" font-weight="600" text-anchor="middle">PWM Driver</text>
                 </g>
 
-                <!-- 5. 12V DC Motor with Rotating Rotor Animation -->
+                <!-- 5. 12V DC Motor with Rotating Rotor & Vibration Alert Shockwaves -->
                 <g id="svg-comp-motor" class="svg-clickable-comp" style="cursor: pointer;">
+                  <!-- Shockwave rings when abnormal vibration detected near motor -->
+                  <g id="svg-motor-alert-waves" opacity="0">
+                    <circle class="svg-shockwave" cx="635" cy="182" r="78" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-dasharray="6,4" />
+                    <circle class="svg-shockwave" cx="635" cy="182" r="95" fill="none" stroke="#f97316" stroke-width="1.8" style="animation-delay: 0.35s;" />
+                  </g>
                   <rect id="svg-motor-body" x="570" y="115" width="130" height="135" rx="8" fill="url(#metalGrad)" stroke="#475569" stroke-width="2" />
                   <rect x="690" y="165" width="35" height="35" fill="#64748b" rx="2" />
                   <!-- Rotating Shaft Rotor -->
@@ -272,13 +298,22 @@
                   <text x="635" y="270" fill="#1e293b" font-size="11" font-family="Inter" font-weight="700" text-anchor="middle">12V DC Motor</text>
                 </g>
 
+                <!-- Alert Callout near Motor when Vibration / Buzzer Trips -->
+                <g id="svg-motor-alert-callout" opacity="0" style="cursor: pointer; transition: opacity 0.25s ease;">
+                  <rect x="530" y="45" width="205" height="44" rx="8" fill="#dc2626" stroke="#991b1b" stroke-width="1.5" />
+                  <path d="M 625 89 L 635 104 L 645 89 Z" fill="#dc2626" />
+                  <text x="632" y="63" fill="#ffffff" font-size="10" font-family="Inter" font-weight="800" text-anchor="middle">VIBRATION CAUGHT NEAR MOTOR</text>
+                  <text id="svg-motor-alert-val" x="632" y="79" fill="#fee2e2" font-size="10" font-family="JetBrains Mono" font-weight="600" text-anchor="middle">BUZZER ON &bull; -- g</text>
+                </g>
+
                 <!-- 6. Piezo Buzzer & Sound Waves -->
                 <g id="svg-comp-buzzer" class="svg-clickable-comp" style="cursor: pointer;">
-                  <circle cx="490" cy="80" r="22" fill="#1e293b" stroke="#0f172a" stroke-width="2" />
+                  <circle id="svg-buzzer-ring" cx="490" cy="80" r="27" fill="none" stroke="#ef4444" stroke-width="2.5" opacity="0" />
+                  <circle id="svg-buzzer-body" cx="490" cy="80" r="22" fill="#1e293b" stroke="#0f172a" stroke-width="2" />
                   <circle cx="490" cy="80" r="7" fill="#0f172a" />
                   <!-- Buzzer Pulse Waves -->
-                  <path id="svg-buzzer-waves" d="M 520 70 A 15 15 0 0 1 520 90 M 526 65 A 22 22 0 0 1 526 95" stroke="#ef4444" stroke-width="2" fill="none" opacity="0" />
-                  <text x="490" y="115" fill="#475569" font-size="9" font-family="Inter" text-anchor="middle">Piezo Buzzer</text>
+                  <path id="svg-buzzer-waves" d="M 518 68 A 16 16 0 0 1 518 92 M 525 61 A 24 24 0 0 1 525 99" stroke="#ef4444" stroke-width="2.5" fill="none" opacity="0" />
+                  <text x="490" y="118" fill="#475569" font-size="9" font-family="Inter" text-anchor="middle">Piezo Buzzer</text>
                 </g>
 
                 <!-- Offline Grey Overlay (Shown when offline) -->
@@ -665,6 +700,6 @@
     </footer>
   </div>
 
-  <script src="/static/app.js?v=2.0"></script>
+  <script src="/static/app.js?v=2.2"></script>
 </body>
 </html>

@@ -32,9 +32,9 @@ class TestLiveAnalytics(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # Load and normalize real recorded feeds.csv
+        # Load and normalize real recorded feeds.csv deterministically
         adapter = ThingSpeakAdapter()
-        raw_feeds, _, _ = adapter.fetch_raw_feeds(results=100)
+        raw_feeds, _ = adapter._load_from_csv(PROJECT_ROOT / "feeds.csv", 100)
         norm = adapter.normalize(raw_feeds)
         cls.samples = norm["samples"]
         cls.health = norm["health"]
@@ -136,13 +136,14 @@ class TestLiveAnalytics(unittest.TestCase):
     def test_offline_detection(self):
         """Verifies that connection health accurately flags offline state when age > threshold."""
         adapter = ThingSpeakAdapter()
-        # With current reference time, recorded 2026 data is offline
-        norm_now = adapter.normalize(adapter.fetch_raw_feeds()[0])
-        self.assertFalse(norm_now["health"]["online"])
+        raw_feeds, _ = adapter._load_from_csv(PROJECT_ROOT / "feeds.csv", 100)
+        # With reference time 1 hour after latest sample, recorded data is offline
+        latest_dt = datetime.fromisoformat(self.samples[-1]["timestamp"].replace("Z", "+00:00"))
+        norm_stale = adapter.normalize(raw_feeds, reference_time=latest_dt + timedelta(hours=1))
+        self.assertFalse(norm_stale["health"]["online"])
 
         # With reference time set to 10 seconds after latest sample, device is online
-        latest_dt = datetime.fromisoformat(self.samples[-1]["timestamp"].replace("Z", "+00:00"))
-        norm_fresh = adapter.normalize(adapter.fetch_raw_feeds()[0], reference_time=latest_dt + timedelta(seconds=10))
+        norm_fresh = adapter.normalize(raw_feeds, reference_time=latest_dt + timedelta(seconds=10))
         self.assertTrue(norm_fresh["health"]["online"])
         self.assertLess(norm_fresh["health"]["age_seconds"], 20.0)
 

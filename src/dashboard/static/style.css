@@ -2536,6 +2536,28 @@ input:checked + .slider.round:before {
   gap: 8px;
 }
 
+.live-alert-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.alert-reading-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #fecaca;
+  color: #7f1d1d;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.alert-reading-pill strong {
+  color: #dc2626;
+}
+
 .kpi-card-alert {
   border-color: #ef4444 !important;
   background: linear-gradient(180deg, #fff5f5 0%, #ffffff 100%) !important;

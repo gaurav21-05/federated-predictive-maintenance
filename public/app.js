@@ -21,9 +21,13 @@
     activeComponent: null,
     insightsLoading: false,
     retrainLoading: false,
-    soundEnabled: false,
+    soundEnabled: true,
+    sirenMutedForEntryId: null,
     dismissedAlertEntryId: null,
-    lastChimeEntryId: null,
+    sirenActive: false,
+    sirenTimerId: null,
+    audioCtx: null,
+    defaultTitle: document.title,
   };
 
   // DOM Elements Cache
@@ -53,6 +57,8 @@
     el.liveAlertBanner = document.getElementById('live-alert-banner');
     el.liveAlertTitle = document.getElementById('live-alert-title');
     el.liveAlertDetail = document.getElementById('live-alert-detail');
+    el.liveAlertReadings = document.getElementById('live-alert-readings');
+    el.btnSilenceSiren = document.getElementById('btn-silence-siren');
     el.btnLocateMotorAlert = document.getElementById('btn-locate-motor-alert');
     el.btnDismissAlert = document.getElementById('btn-dismiss-alert');
 
@@ -412,30 +418,72 @@
   }
 
   // ==========================================================================
-  // SVG Digital Twin & Motor/Buzzer Alert Interactions
+  // SVG Digital Twin & Motor/Buzzer Alert Siren Interactions
   // ==========================================================================
-  function playAlertChime() {
+  function getAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!state.audioCtx) {
+      state.audioCtx = new AudioCtx();
+    }
+    if (state.audioCtx.state === 'suspended') {
+      state.audioCtx.resume().catch(() => {});
+    }
+    return state.audioCtx;
+  }
+
+  function playSirenBurst() {
     if (!state.soundEnabled) return;
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      const ctx = getAudioContext();
+      if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
-      [880, 660, 880].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-        gain.gain.setValueAtTime(0.08, now + idx * 0.14);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.12);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.14);
-        osc.stop(now + idx * 0.14 + 0.12);
-      });
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      // Dual-tone industrial emergency siren sweep (740 Hz -> 1120 Hz -> 740 Hz)
+      osc.frequency.setValueAtTime(740, now);
+      osc.frequency.linearRampToValueAtTime(1120, now + 0.35);
+      osc.frequency.linearRampToValueAtTime(740, now + 0.70);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.04);
+      gain.gain.setValueAtTime(0.11, now + 0.62);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.74);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.76);
     } catch (err) {
-      console.warn('Web Audio chime unavailable:', err);
+      console.warn('Web Audio siren unavailable:', err);
     }
+  }
+
+  function startAlertSiren() {
+    if (!state.soundEnabled || state.sirenActive) return;
+    state.sirenActive = true;
+    playSirenBurst();
+    state.sirenTimerId = setInterval(() => {
+      if (!state.soundEnabled || !state.sirenActive) {
+        stopAlertSiren();
+        return;
+      }
+      playSirenBurst();
+    }, 950);
+  }
+
+  function stopAlertSiren() {
+    state.sirenActive = false;
+    if (state.sirenTimerId) {
+      clearInterval(state.sirenTimerId);
+      state.sirenTimerId = null;
+    }
+  }
+
+  function updateSoundButtonUi() {
+    if (!el.btnToggleSound) return;
+    el.btnToggleSound.innerHTML = state.soundEnabled ? '&#128266; Siren Armed' : '&#128263; Siren Muted';
   }
 
   function openMotorAlertInspector() {
@@ -503,28 +551,46 @@
       el.svgBuzzerBody.setAttribute('fill', isAlert ? '#991b1b' : '#1e293b');
     }
 
-    // 3. Alert Banner at top of Live Monitor
+    // 3. Alert Banner + Siren + Readings at top of Live Monitor
     if (el.liveAlertBanner) {
       const entryId = latest.entry_id;
       const dismissedThisEntry = entryId && state.dismissedAlertEntryId === entryId;
+      const silencedThisEntry = entryId && state.sirenMutedForEntryId === entryId;
+      const hiVal = state.liveData?.twin?.health_index;
+
       if (isAlert && !dismissedThisEntry) {
         el.liveAlertBanner.style.display = 'flex';
         if (el.liveAlertTitle) {
           el.liveAlertTitle.textContent = buzzerOn
-            ? 'BUZZER ACTIVE — Vibration Detection Caught Near 12V DC Motor'
-            : 'VIBRATION ANOMALY — Elevated Oscillation Caught Near Motor';
+            ? 'SIREN ALERT — Buzzer Activated Near 12V DC Motor'
+            : 'SIREN ALERT — Vibration Anomaly Caught Near Motor';
         }
         if (el.liveAlertDetail) {
-          const tsStr = latest.timestamp ? new Date(latest.timestamp).toLocaleTimeString() : '--';
+          const tsStr = latest.timestamp ? new Date(latest.timestamp).toLocaleString() : '--';
           const statusMsg = latest.status ? ` | Firmware: "${latest.status}"` : '';
-          el.liveAlertDetail.textContent = `MPU6050 RMS: ${isNum(vibe) ? vibe.toFixed(4) : '--'} g | Entry #${entryId || '--'} (${tsStr})${statusMsg}`;
+          el.liveAlertDetail.textContent = `Entry #${entryId || '--'} (${tsStr})${statusMsg}`;
         }
-        if (entryId && state.lastChimeEntryId !== entryId) {
-          state.lastChimeEntryId = entryId;
-          playAlertChime();
+        if (el.liveAlertReadings) {
+          el.liveAlertReadings.innerHTML = [
+            `<span class="alert-reading-pill">Vibration: <strong>${isNum(vibe) ? vibe.toFixed(4) : '--'} g</strong></span>`,
+            `<span class="alert-reading-pill">Temp: <strong>${isNum(latest.temperature_c) ? latest.temperature_c.toFixed(1) : '--'} °C</strong></span>`,
+            `<span class="alert-reading-pill">Humidity: <strong>${isNum(latest.humidity_pct) ? latest.humidity_pct.toFixed(1) : '--'} %</strong></span>`,
+            `<span class="alert-reading-pill">Pressure: <strong>${isNum(latest.pressure_hpa) ? latest.pressure_hpa.toFixed(1) : '--'} hPa</strong></span>`,
+            `<span class="alert-reading-pill">Flags: <strong>F7=${latest.esp32_anomaly || 0}, F8=${latest.esp32_alert || 0}</strong></span>`,
+            `<span class="alert-reading-pill">Health: <strong>${isNum(hiVal) ? Math.round(hiVal) : '--'}/100</strong></span>`,
+          ].join('');
+        }
+        document.title = `🚨 BUZZER ALERT (${isNum(vibe) ? vibe.toFixed(3) : '--'} g) — IIoT Edge`;
+
+        if (state.soundEnabled && !silencedThisEntry) {
+          startAlertSiren();
+        } else {
+          stopAlertSiren();
         }
       } else {
         el.liveAlertBanner.style.display = 'none';
+        document.title = state.defaultTitle;
+        stopAlertSiren();
       }
     }
   }
@@ -1616,11 +1682,34 @@
       });
     }
 
+    // Unlock Web Audio Context on first user interaction so alert siren can sound automatically
+    const unlockAudio = () => {
+      getAudioContext();
+      document.removeEventListener('pointerdown', unlockAudio);
+      document.removeEventListener('keydown', unlockAudio);
+    };
+    document.addEventListener('pointerdown', unlockAudio, { once: true });
+    document.addEventListener('keydown', unlockAudio, { once: true });
+
     if (el.btnToggleSound) {
+      updateSoundButtonUi();
       el.btnToggleSound.addEventListener('click', () => {
         state.soundEnabled = !state.soundEnabled;
-        el.btnToggleSound.innerHTML = state.soundEnabled ? '&#128266; Chime On' : '&#128263; Chime Off';
-        if (state.soundEnabled) playAlertChime();
+        updateSoundButtonUi();
+        if (state.soundEnabled) {
+          state.sirenMutedForEntryId = null;
+          getAudioContext();
+          playSirenBurst();
+        } else {
+          stopAlertSiren();
+        }
+      });
+    }
+
+    if (el.btnSilenceSiren) {
+      el.btnSilenceSiren.addEventListener('click', () => {
+        state.sirenMutedForEntryId = state.liveData?.latest?.entry_id || null;
+        stopAlertSiren();
       });
     }
 
@@ -1639,6 +1728,9 @@
     if (el.btnDismissAlert) {
       el.btnDismissAlert.addEventListener('click', () => {
         state.dismissedAlertEntryId = state.liveData?.latest?.entry_id || null;
+        state.sirenMutedForEntryId = state.dismissedAlertEntryId;
+        stopAlertSiren();
+        document.title = state.defaultTitle;
         if (el.liveAlertBanner) el.liveAlertBanner.style.display = 'none';
       });
     }

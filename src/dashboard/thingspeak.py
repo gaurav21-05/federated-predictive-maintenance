@@ -126,7 +126,7 @@ _CACHE: Dict[str, Any] = {
     "data": None,
     "last_successful_payload": None,
 }
-CACHE_TTL_SECONDS = 3.0
+CACHE_TTL_SECONDS = 2.0
 
 
 def _parse_numeric(val: Any, target_type: type = float) -> Optional[float]:

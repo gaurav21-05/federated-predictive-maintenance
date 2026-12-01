@@ -72,7 +72,9 @@ Adafruit_MPU6050 mpu;
 DHT dht(PIN_DHT_DATA, DHT_TYPE);
 
 unsigned long lastUploadMillis = 0;
-const unsigned long UPLOAD_INTERVAL_MS = 20000; // 20s interval
+// ThingSpeak Free Tier requires >= 15000ms between updates (15.5s is safest minimum).
+// If using a paid ThingSpeak license (1s limit), you can lower this to 5000UL (5s).
+const unsigned long UPLOAD_INTERVAL_MS = 15500;
 
 // ============================================================================
 // Dynamic Vibration RMS Extraction (Gravity Vector Removed)

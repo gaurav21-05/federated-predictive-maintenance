@@ -1,8 +1,15 @@
 [project]
 name = "federated-predictive-maintenance"
-version = "1.0.0"
-description = "Privacy-Preserving Industrial IoT Predictive Maintenance & Digital Twin"
+version = "2.0.0"
+description = "Real-Data Industrial IoT Federated Predictive Maintenance & Digital Twin"
 requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.20.0",
+    "requests>=2.31.0",
+    "numpy>=1.24.0",
+    "python-dotenv>=1.0.0",
+]
 
 [tool.vercel]
-entrypoint = "src.dashboard:app"
+entrypoint = "src.dashboard.app:app"

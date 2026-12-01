@@ -32,7 +32,7 @@ class TestLiveRUL(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         adapter = ThingSpeakAdapter()
-        raw_feeds, _, _ = adapter.fetch_raw_feeds(results=100)
+        raw_feeds, _ = adapter._load_from_csv(PROJECT_ROOT / "feeds.csv", 100)
         norm = adapter.normalize(raw_feeds)
         cls.samples = norm["samples"]
         cls.baseline = compute_robust_baseline(cls.samples)

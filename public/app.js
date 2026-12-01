@@ -73,10 +73,6 @@
     el.kpiTemp2Range = document.getElementById('live-kpi-temp2-range');
     el.kpiPress = document.getElementById('live-kpi-press');
     el.kpiPressRange = document.getElementById('live-kpi-press-range');
-    el.kpiCurr = document.getElementById('live-kpi-curr');
-    el.kpiCurrSub = document.getElementById('live-kpi-curr-sub');
-    el.liveCurrTag = document.getElementById('live-curr-tag');
-    el.badgeCurrActive = document.getElementById('badge-curr-active');
     el.kpiFlag7 = document.getElementById('live-kpi-flag7');
     el.kpiFlag8 = document.getElementById('live-kpi-flag8');
 
@@ -117,8 +113,6 @@
     el.subThermBar = document.getElementById('live-sub-therm-bar');
     el.subEnvScore = document.getElementById('live-sub-env-score');
     el.subEnvBar = document.getElementById('live-sub-env-bar');
-    el.subElecScore = document.getElementById('live-sub-elec-score');
-    el.subElecBar = document.getElementById('live-sub-elec-bar');
     el.rulDisplay = document.getElementById('live-rul-display');
     el.rulSubtitle = document.getElementById('live-rul-subtitle');
     el.rulConfidence = document.getElementById('live-rul-confidence');
@@ -127,7 +121,6 @@
     el.canvasVib = document.getElementById('canvas-live-vib');
     el.canvasEnv = document.getElementById('canvas-live-env');
     el.canvasUnconfirmed = document.getElementById('canvas-live-unconfirmed');
-    el.canvasCurrent = document.getElementById('canvas-live-current');
     el.canvasHi = document.getElementById('canvas-live-hi');
     el.canvasFlLoss = document.getElementById('canvas-fl-loss');
 
@@ -332,26 +325,6 @@
       el.kpiPressRange.textContent = (isNum(pStats.min) && isNum(pStats.max)) ? `min ${pStats.min.toFixed(1)} • max ${pStats.max.toFixed(1)}` : 'min -- • max --';
     }
 
-    // Field 6: Motor Current (ACS712) - Auto activates when data arrives
-    const curr = latest.current_a;
-    if (curr !== undefined && curr !== null && !isNaN(Number(curr))) {
-      const cVal = Number(curr);
-      if (el.kpiCurr) el.kpiCurr.textContent = `${cVal.toFixed(2)} A`;
-      if (el.kpiCurrSub) el.kpiCurrSub.textContent = 'Active ACS712 Shunt';
-      if (el.liveCurrTag) {
-        el.liveCurrTag.textContent = 'Active';
-        el.liveCurrTag.className = 'badge badge-live';
-      }
-      if (el.badgeCurrActive) {
-        el.badgeCurrActive.textContent = 'Active Shunt';
-        el.badgeCurrActive.style.background = '#dcfce7';
-        el.badgeCurrActive.style.color = '#15803d';
-      }
-    } else {
-      if (el.kpiCurr) el.kpiCurr.textContent = 'Not connected';
-      if (el.kpiCurrSub) el.kpiCurrSub.textContent = 'Awaiting field6 data';
-    }
-
     // Field 7 & 8: Hardware Flags
     if (el.kpiFlag7) {
       const f7 = latest.esp32_anomaly;
@@ -375,12 +348,6 @@
     updateSubsystemBar(el.subVibScore, el.subVibBar, sub.vibration);
     updateSubsystemBar(el.subThermScore, el.subThermBar, sub.thermal);
     updateSubsystemBar(el.subEnvScore, el.subEnvBar, sub.environment);
-    if (isNum(sub.electrical)) {
-      updateSubsystemBar(el.subElecScore, el.subElecBar, sub.electrical);
-    } else {
-      if (el.subElecScore) el.subElecScore.textContent = 'Awaiting Sensor';
-      if (el.subElecBar) el.subElecBar.style.width = '0%';
-    }
 
     // RUL Card
     if (el.rulDisplay) {
@@ -419,7 +386,6 @@
     drawVibrationCanvas(el.canvasVib, series, data.baseline?.vibration_g);
     drawEnvironmentCanvas(el.canvasEnv, series);
     drawUnconfirmedCanvas(el.canvasUnconfirmed, series);
-    drawCurrentCanvas(el.canvasCurrent, series);
     drawHealthCanvas(el.canvasHi, series);
 
     // 6. Alert Events Table
@@ -648,11 +614,11 @@
         getHealth: (d) => d.latest?.esp32_alert === 1 ? 'WARNING' : 'OPTIMAL',
       },
       'svg-comp-driver': {
-        name: 'N-MOSFET Motor Driver & Current Shunt',
-        role: 'PWM speed control + ACS712 Hall-effect current shunt (Field 6 reserved).',
-        getVal: (d) => d.latest?.current_a !== null && d.latest?.current_a !== undefined ? `${d.latest.current_a} A` : 'Awaiting sensor wiring',
-        getBaseline: () => 'Nominal: ~0.35 A',
-        getHealth: () => 'STANDBY',
+        name: 'N-MOSFET PWM Motor Driver',
+        role: 'Low-side N-MOSFET switching driver controlling the 12V DC bench motor.',
+        getVal: (d) => d.online ? 'PWM DRIVE ACTIVE' : 'STANDBY (OFFLINE)',
+        getBaseline: () => 'Nominal Rail: 12V DC',
+        getHealth: (d) => `${d.twin?.subsystems?.vibration?.toFixed(1) || 100}%`,
       },
     };
 
@@ -1106,85 +1072,12 @@
     };
   }
 
-  function drawCurrentCanvas(canvas, series, hoverIdx = null) {
-    if (!canvas) return;
-    bindCanvasHover(canvas);
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width = canvas.parentElement.clientWidth || 400;
-    const h = canvas.height = 180;
-    ctx.clearRect(0, 0, w, h);
-
-    const hasData = series.some((s) => s.current_a !== null && s.current_a !== undefined && !isNaN(Number(s.current_a)));
-
-    if (!hasData) {
-      canvas._hoverConfig = { count: 0 };
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '12px Inter';
-      ctx.textAlign = 'center';
-      ctx.fillText('ACS712 Current Sensor Disconnected (Field 6 = NA)', w / 2, h / 2 - 8);
-      ctx.font = '11px Inter';
-      ctx.fillText('Chart will automatically activate when telemetry begins arriving', w / 2, h / 2 + 12);
-      ctx.textAlign = 'left';
-      return;
-    }
-
-    const vals = series.map((s) => Number(s.current_a || 0));
-    const maxC = Math.max(1.0, Math.max(...vals) * 1.2);
-    const padLeft = 38;
-    const padRight = 15;
-    const padTop = 15;
-    const padBottom = 25;
-    const plotW = w - padLeft - padRight;
-    const plotH = h - padTop - padBottom;
-
-    ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let i = 0; i < series.length; i++) {
-      const x = padLeft + (plotW / (series.length - 1 || 1)) * i;
-      const y = padTop + plotH * (1 - vals[i] / maxC);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    ctx.fillStyle = '#10b981';
-    ctx.font = '10px JetBrains Mono';
-    ctx.fillText(`${maxC.toFixed(1)} A`, 4, padTop + 8);
-    ctx.fillText('0.0 A', 4, padTop + plotH);
-
-    if (hoverIdx !== null && series[hoverIdx]) {
-      const x = padLeft + (plotW / (series.length - 1 || 1)) * hoverIdx;
-      const y = padTop + plotH * (1 - vals[hoverIdx] / maxC);
-      drawCrosshair(ctx, x, padTop, plotH);
-      drawHighlightDot(ctx, x, y, '#10b981');
-    }
-
-    canvas._hoverConfig = {
-      count: series.length,
-      padLeft,
-      plotW,
-      lastIdx: hoverIdx,
-      redraw: (idx) => drawCurrentCanvas(canvas, series, idx),
-      getTooltip: (idx) => {
-        const s = series[idx];
-        const ts = s.timestamp ? new Date(s.timestamp).toLocaleString() : '--';
-        return {
-          title: `Entry #${s.entry_id || idx + 1} • ${ts}`,
-          rows: [
-            { label: 'Motor Current', value: `${fmt(Number(s.current_a), 2)} A`, color: '#10b981' },
-          ],
-        };
-      },
-    };
-  }
-
   function drawHealthCanvas(canvas, series, hoverIdx = null) {
     if (!canvas || !series || series.length === 0) return;
     bindCanvasHover(canvas);
     const ctx = canvas.getContext('2d');
-    const w = canvas.width = canvas.parentElement.clientWidth || 800;
-    const h = canvas.height = 140;
+    const w = canvas.width = canvas.parentElement.clientWidth || 400;
+    const h = canvas.height = 180;
     ctx.clearRect(0, 0, w, h);
 
     const padLeft = 38;
@@ -1488,51 +1381,55 @@
     const stats = data.stats || {};
     const baseline = data.baseline || {};
 
-    // 1. Descriptive Stats Table
+    // 1. Descriptive Stats Table (exclude disconnected current_a)
     if (el.statsTableBody) {
-      const rows = Object.entries(stats).map(([sensor, st]) => {
-        const b = baseline[sensor] || {};
-        const madVal = isNum(st.mad) ? st.mad : b.mad;
-        return `
-          <tr>
-            <td><strong>${sensor}</strong></td>
-            <td class="font-mono">${fmt(st.mean, 3)}</td>
-            <td class="font-mono">${fmt(st.std, 3)}</td>
-            <td class="font-mono">${fmt(st.median !== undefined ? st.median : st.p50, 3)}</td>
-            <td class="font-mono">${fmt(madVal, 4)}</td>
-            <td class="font-mono">${fmt(st.min, 3)}</td>
-            <td class="font-mono">${fmt(st.max, 3)}</td>
-            <td class="font-mono">${fmt(st.p95, 3)}</td>
-            <td class="font-mono">${fmt(st.rate_of_change_per_hour, 4)}</td>
-          </tr>
-        `;
-      });
+      const rows = Object.entries(stats)
+        .filter(([sensor]) => sensor !== 'current_a')
+        .map(([sensor, st]) => {
+          const b = baseline[sensor] || {};
+          const madVal = isNum(st.mad) ? st.mad : b.mad;
+          return `
+            <tr>
+              <td><strong>${sensor}</strong></td>
+              <td class="font-mono">${fmt(st.mean, 3)}</td>
+              <td class="font-mono">${fmt(st.std, 3)}</td>
+              <td class="font-mono">${fmt(st.median !== undefined ? st.median : st.p50, 3)}</td>
+              <td class="font-mono">${fmt(madVal, 4)}</td>
+              <td class="font-mono">${fmt(st.min, 3)}</td>
+              <td class="font-mono">${fmt(st.max, 3)}</td>
+              <td class="font-mono">${fmt(st.p95, 3)}</td>
+              <td class="font-mono">${fmt(st.rate_of_change_per_hour, 4)}</td>
+            </tr>
+          `;
+        });
       if (rows.length > 0) el.statsTableBody.innerHTML = rows.join('');
     }
 
     // 2. Correlations
     const corr = data.correlations || {};
     if (el.correlationsContainer) {
-      const items = Object.entries(corr).map(([pair, c]) => {
-        if (c.status === 'insufficient_data') {
-          return `<div class="correlation-item"><span style="font-weight:600;">${pair}:</span> <span style="color:#94a3b8;">Insufficient samples for significant correlation</span></div>`;
-        }
-        const pr = isNum(c.pearson_r) ? c.pearson_r : c.pearson?.r;
-        const pp = isNum(c.pearson_p) ? c.pearson_p : c.pearson?.p_value;
-        const sr = isNum(c.spearman_rho) ? c.spearman_rho : c.spearman?.rho;
-        const nSamples = c.sample_size ?? c.sample_count ?? '--';
-        return `
-          <div class="correlation-item">
-            <div class="correlation-header">
-              <span style="font-weight: 600;">${pair}</span>
-              <span class="font-mono">r = ${fmt(pr, 3)}</span>
+      const items = Object.entries(corr)
+        .filter(([pair]) => !pair.includes('current_a'))
+        .map(([pair, c]) => {
+          if (c.status === 'insufficient_data') {
+            return `<div class="correlation-item"><span style="font-weight:600;">${pair}:</span> <span style="color:#94a3b8;">Insufficient samples for significant correlation</span></div>`;
+          }
+          const pr = isNum(c.pearson_r) ? c.pearson_r : c.pearson?.r;
+          const pp = isNum(c.pearson_p) ? c.pearson_p : c.pearson?.p_value;
+          const sr = isNum(c.spearman_rho) ? c.spearman_rho : c.spearman?.rho;
+          const nSamples = c.sample_size ?? c.sample_count ?? '--';
+          return `
+            <div class="correlation-item">
+              <div class="correlation-header">
+                <span style="font-weight: 600;">${pair}</span>
+                <span class="font-mono">r = ${fmt(pr, 3)}</span>
+              </div>
+              <div class="correlation-detail">
+                Spearman &rho; = ${fmt(sr, 3)} &bull; p-val = ${isNum(pp) ? pp.toExponential(2) : '--'} (n = ${nSamples})
+              </div>
             </div>
-            <div class="correlation-detail">
-              Spearman &rho; = ${fmt(sr, 3)} &bull; p-val = ${isNum(pp) ? pp.toExponential(2) : '--'} (n = ${nSamples})
-            </div>
-          </div>
-        `;
-      });
+          `;
+        });
       el.correlationsContainer.innerHTML = items.length > 0 ? items.join('') : '<div style="color:#94a3b8;">No correlations calculated.</div>';
     }
 
@@ -1542,7 +1439,7 @@
       const gapCount = dq.gap_count ?? dq.gaps_count ?? 0;
       const missingMap = dq.missing_rates_pct || {};
       const missingSummary = Object.keys(missingMap).length > 0
-        ? `Vib ${fmt(missingMap.vibration_g, 1)}%, Temp ${fmt(missingMap.temperature_c, 1)}%, Curr ${fmt(missingMap.current_a, 1)}%`
+        ? `Vib ${fmt(missingMap.vibration_g, 1)}%, Temp ${fmt(missingMap.temperature_c, 1)}%, Hum ${fmt(missingMap.humidity_pct, 1)}%`
         : `${fmt(dq.missing_rate_pct ?? 0, 1)}%`;
       const noteText = dq.dht11_quantisation_note || dq.notes || 'DHT11 quantization: 0.1°C / 1% RH resolution. Sampling interval ~20s satisfies Nyquist criteria for thermal/vibration RMS envelopes.';
       el.dqContainer.innerHTML = `

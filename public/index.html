@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=2.2">
+  <link rel="stylesheet" href="/static/style.css?v=2.3">
 </head>
 <body>
   <div class="app-layout">
@@ -164,16 +164,6 @@
               <span>atmospheric hPa</span>
             </div>
           </div>
-          <div class="live-kpi-card">
-            <div class="kpi-title">
-              <span>Motor Current (ACS712)</span>
-              <span id="live-curr-tag" class="kpi-unconfirmed-tag">Reserved</span>
-            </div>
-            <div class="kpi-value" id="live-kpi-curr">Not connected</div>
-            <div class="kpi-subtext">
-              <span id="live-kpi-curr-sub">Awaiting field6 data</span>
-            </div>
-          </div>
           <div class="live-kpi-card" id="card-kpi-flag7">
             <div class="kpi-title">ESP32 Anomaly Flag (F7)</div>
             <div class="kpi-value font-mono" id="live-kpi-flag7">--</div>
@@ -271,7 +261,7 @@
                   <text x="375" y="320" fill="#0369a1" font-size="9" font-family="JetBrains Mono" text-anchor="middle"><tspan id="svg-val-temp">--°C</tspan> &bull; <tspan id="svg-val-hum">--%</tspan></text>
                 </g>
 
-                <!-- 4. N-MOSFET / ACS712 Motor Driver Block -->
+                <!-- 4. N-MOSFET PWM Motor Driver Block -->
                 <g id="svg-comp-driver" class="svg-clickable-comp" style="cursor: pointer;">
                   <rect x="470" y="140" width="80" height="90" rx="4" fill="#475569" stroke="#334155" stroke-width="1.5" />
                   <rect x="490" y="155" width="40" height="30" rx="2" fill="#0f172a" />
@@ -390,15 +380,6 @@
                     <div id="live-sub-env-bar" class="progress-bar-fill" style="width: 0%;"></div>
                   </div>
                 </div>
-                <div class="subsystem-item">
-                  <div class="subsystem-label">
-                    <span>Electrical (ACS712 Motor Current)</span>
-                    <span id="live-sub-elec-score" class="font-mono">--</span>
-                  </div>
-                  <div class="progress-bar-bg">
-                    <div id="live-sub-elec-bar" class="progress-bar-fill" style="width: 0%; background: #94a3b8;"></div>
-                  </div>
-                </div>
               </div>
 
               <!-- RUL Forecasting Card -->
@@ -412,7 +393,7 @@
           </div>
         </div>
 
-        <!-- Real-Time Charts Grid (5 Canvas Charts) -->
+        <!-- Real-Time Charts Grid (4 Interactive Canvas Charts) -->
         <div class="live-charts-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 16px;">
           <!-- Chart 1: Vibration RMS & Baseline -->
           <div class="panel">
@@ -447,29 +428,18 @@
             </div>
           </div>
 
-          <!-- Chart 4: Motor Current (ACS712) -->
+          <!-- Chart 4: Composite Health Index Over Time -->
           <div class="panel">
             <div class="panel-header">
-              <h3>Motor Current &bull; ACS712 (A)</h3>
-              <span id="badge-curr-active" class="badge" style="background: #f1f5f9; color: #64748b;">Awaiting Data</span>
+              <h3>Composite Health Index Over Time (0 - 100)</h3>
+              <div style="font-size: 11px; color: #64748b;">
+                <span style="color: #f59e0b; margin-right: 10px;">&bull; Warn: 60%</span>
+                <span style="color: #ef4444;">&bull; Fail: 30%</span>
+              </div>
             </div>
             <div class="panel-body">
-              <canvas id="canvas-live-current" height="180"></canvas>
+              <canvas id="canvas-live-hi" height="180"></canvas>
             </div>
-          </div>
-        </div>
-
-        <!-- Chart 5: Composite Health Index Over Time -->
-        <div class="panel" style="margin-top: 16px;">
-          <div class="panel-header">
-            <h3>Composite Health Index Over Time (0 - 100)</h3>
-            <div style="font-size: 11px; color: #64748b;">
-              <span style="color: #f59e0b; margin-right: 10px;">&bull; Warning Threshold: 60%</span>
-              <span style="color: #ef4444;">&bull; Failure Threshold: 30%</span>
-            </div>
-          </div>
-          <div class="panel-body">
-            <canvas id="canvas-live-hi" height="140"></canvas>
           </div>
         </div>
 
@@ -700,6 +670,6 @@
     </footer>
   </div>
 
-  <script src="/static/app.js?v=2.2"></script>
+  <script src="/static/app.js?v=2.3"></script>
 </body>
 </html>

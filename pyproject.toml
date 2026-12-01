@@ -12,4 +12,4 @@ dependencies = [
 ]
 
 [tool.vercel]
-entrypoint = "src.dashboard.app:app"
+entrypoint = "api.index:app"

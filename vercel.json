@@ -3,6 +3,10 @@
     {
       "source": "/static/(.*)",
       "destination": "/$1"
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.py"
     }
   ]
 }

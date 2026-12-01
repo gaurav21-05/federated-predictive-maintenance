@@ -6,6 +6,7 @@ Generates honest Health Index and RUL with uncertainty bounds.
 
 import os
 import json
+import math
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,6 +22,16 @@ FEATURE_COLUMNS = [
     "vibration_g",
 ]
 
+
+def _iso_c_factor(n: int) -> float:
+    """Average path length of unsuccessful search in BST (Isolation Forest normalization)."""
+    if n <= 1:
+        return 0.0
+    if n == 2:
+        return 1.0
+    return 2.0 * (math.log(n - 1.0) + 0.5772156649015329) - 2.0 * (n - 1.0) / n
+
+
 class LiveMLEngine:
     """Stateless ML inference engine optimized for serverless deployment."""
     def __init__(self, model_dir: Optional[Path] = None):
@@ -31,11 +42,11 @@ class LiveMLEngine:
             
         self.weights: Optional[Dict[str, np.ndarray]] = None
         self.metadata: Optional[Dict[str, Any]] = None
-        self.iso_forest = None
+        self.iso_forest_json: Optional[Dict[str, Any]] = None
         self._load_models()
 
     def _load_models(self):
-        """Load weights, metadata, and scikit-learn model."""
+        """Load weights, metadata, and pure-JSON Isolation Forest trees."""
         meta_file = self.model_dir / "model_metadata.json"
         if meta_file.exists():
             try:
@@ -52,13 +63,55 @@ class LiveMLEngine:
             except Exception as e:
                 logger.warning("Failed to load autoencoder weights: %s", e)
 
-        iso_file = self.model_dir / "isolation_forest.joblib"
-        if iso_file.exists():
+        iso_json_file = self.model_dir / "isolation_forest.json"
+        if iso_json_file.exists():
             try:
-                import joblib
-                self.iso_forest = joblib.load(iso_file)
+                with open(iso_json_file, "r") as f:
+                    self.iso_forest_json = json.load(f)
             except Exception as e:
-                logger.warning("Failed to load Isolation Forest: %s", e)
+                logger.warning("Failed to load Isolation Forest JSON: %s", e)
+
+    def _score_isolation_forest(self, X_norm: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Evaluate Isolation Forest decision_function and predict using pure NumPy/Python."""
+        n_rows = len(X_norm)
+        if not self.iso_forest_json:
+            return np.zeros(n_rows), np.ones(n_rows)
+
+        trees = self.iso_forest_json.get("trees", [])
+        if not trees:
+            return np.zeros(n_rows), np.ones(n_rows)
+
+        c_max = _iso_c_factor(int(self.iso_forest_json.get("max_samples", 61)))
+        offset = float(self.iso_forest_json.get("offset", -0.5))
+
+        decisions = np.zeros(n_rows, dtype=np.float64)
+        for i in range(n_rows):
+            row = X_norm[i]
+            depth_sum = 0.0
+            for t in trees:
+                node = 0
+                depth = 0
+                cl = t["children_left"]
+                cr = t["children_right"]
+                feat = t["feature"]
+                thresh = t["threshold"]
+                nsamp = t["n_node_samples"]
+                feats = t["features"]
+                while cl[node] != -1:
+                    f_idx = feats[feat[node]]
+                    if float(row[f_idx]) <= thresh[node]:
+                        node = cl[node]
+                    else:
+                        node = cr[node]
+                    depth += 1
+                depth_sum += depth + _iso_c_factor(nsamp[node])
+            avg_depth = depth_sum / len(trees)
+            score_sample = -(2.0 ** (-avg_depth / c_max)) if c_max > 0 else -0.5
+            decisions[i] = score_sample - offset
+
+        iso_scores = 1.0 / (1.0 + np.exp(decisions * 5.0))
+        iso_preds = np.where(decisions < 0.0, -1, 1)
+        return iso_scores, iso_preds
 
     def extract_features(self, samples: List[Dict[str, Any]]) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
         """Extract and clean numeric features from raw telemetry dictionaries."""
@@ -136,18 +189,13 @@ class LiveMLEngine:
             threshold_p95 = self.metadata["thresholds"].get("recon_p95", 0.05)
             threshold_p99 = self.metadata["thresholds"].get("recon_p99", 0.15)
 
-        # 2. Isolation Forest scoring
-        iso_scores = np.zeros(len(X_norm))
-        iso_preds = np.ones(len(X_norm))
-        if self.iso_forest is not None:
-            try:
-                # decision_function: lower means more anomalous (negative = outlier)
-                iso_dec = self.iso_forest.decision_function(X_norm)
-                # Map roughly to 0..1 where 1 is highest anomaly
-                iso_scores = 1.0 / (1.0 + np.exp(iso_dec * 5.0))
-                iso_preds = self.iso_forest.predict(X_norm)  # 1 for normal, -1 for outlier
-            except Exception as e:
-                logger.warning("Isolation forest scoring failed: %s", e)
+        # 2. Isolation Forest scoring (pure NumPy, zero sklearn dependency)
+        try:
+            iso_scores, iso_preds = self._score_isolation_forest(X_norm)
+        except Exception as e:
+            logger.warning("Isolation forest scoring failed: %s", e)
+            iso_scores = np.zeros(len(X_norm))
+            iso_preds = np.ones(len(X_norm))
 
         results = []
         normal_count = 0

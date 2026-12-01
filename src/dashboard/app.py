@@ -381,11 +381,14 @@ def get_health():
     }
 
 
-# Static files mount
-if PUBLIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(PUBLIC_DIR), check_dir=False), name="static")
-elif STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR), check_dir=False), name="static")
+# Static files mount (guarded for Vercel Serverless CDN deployments)
+try:
+    if PUBLIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(PUBLIC_DIR), check_dir=False), name="static")
+    elif STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR), check_dir=False), name="static")
+except Exception:
+    pass
 
 
 @app.get("/", response_class=HTMLResponse)

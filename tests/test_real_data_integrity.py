@@ -42,18 +42,21 @@ class TestRealDataIntegrity(unittest.TestCase):
                 )
 
     def test_requirements_split_no_torch_in_runtime(self):
-        """Verifies requirements.txt has ZERO torch imports for serverless deployment."""
+        """Verifies requirements.txt stays minimal with ZERO torch/scipy/sklearn/pandas for Vercel."""
         req_file = PROJECT_ROOT / "requirements.txt"
         self.assertTrue(req_file.exists())
         req_text = req_file.read_text(encoding="utf-8").lower()
         self.assertNotIn("torch", req_text)
         self.assertNotIn("matplotlib", req_text)
+        self.assertNotIn("pandas", req_text)
+        self.assertNotIn("scikit-learn", req_text)
 
         # Training requirements should include torch
         req_train_file = PROJECT_ROOT / "requirements-train.txt"
         self.assertTrue(req_train_file.exists())
         req_train_text = req_train_file.read_text(encoding="utf-8").lower()
         self.assertIn("torch", req_train_text)
+        self.assertIn("scikit-learn", req_train_text)
 
     def test_feeds_csv_integrity(self):
         """Verifies feeds.csv contains real hardware data."""
@@ -69,7 +72,7 @@ class TestRealDataIntegrity(unittest.TestCase):
         """Verifies exported models/live artefacts exist for serverless inference."""
         live_dir = PROJECT_ROOT / "models" / "live"
         self.assertTrue((live_dir / "autoencoder_weights.npz").exists())
-        self.assertTrue((live_dir / "isolation_forest.joblib").exists())
+        self.assertTrue((live_dir / "isolation_forest.json").exists())
         self.assertTrue((live_dir / "model_metadata.json").exists())
 
 

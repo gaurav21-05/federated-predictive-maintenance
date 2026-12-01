@@ -240,6 +240,27 @@ def main():
     iso_forest = IsolationForest(n_estimators=100, contamination=0.08, random_state=42)
     iso_forest.fit(X_norm)
     joblib.dump(iso_forest, output_dir / "isolation_forest.joblib")
+
+    # Export Isolation Forest trees as pure JSON for zero-sklearn Vercel inference
+    iso_trees = []
+    for est, feats in zip(iso_forest.estimators_, iso_forest.estimators_features_):
+        t = est.tree_
+        iso_trees.append({
+            "features": feats.tolist(),
+            "children_left": t.children_left.tolist(),
+            "children_right": t.children_right.tolist(),
+            "feature": t.feature.tolist(),
+            "threshold": [round(float(x), 8) for x in t.threshold.tolist()],
+            "n_node_samples": t.n_node_samples.tolist(),
+        })
+    iso_payload = {
+        "max_samples": int(iso_forest.max_samples_),
+        "offset": float(iso_forest.offset_),
+        "trees": iso_trees,
+    }
+    with open(output_dir / "isolation_forest.json", "w") as f:
+        json.dump(iso_payload, f)
+    print("Saved pure-JSON Isolation Forest trees to isolation_forest.json")
     
     # Compute reconstruction errors on all data (including anomalies) to set thresholds
     all_raw = df[FEATURE_COLUMNS].values

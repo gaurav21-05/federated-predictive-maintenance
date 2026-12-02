@@ -254,16 +254,17 @@
     const stats = data.stats || {};
     const twin = data.twin || {};
     const rul = data.rul || {};
+    const hasTelemetry = Boolean((data.series && data.series.length > 0) || data.latest_timestamp);
 
     // 1. Connection Header
     if (el.liveConnBadge && el.liveConnStatusText) {
-      if (isOnline) {
+      if (isOnline || hasTelemetry) {
         el.liveConnBadge.className = 'status-badge status-badge-live';
-        el.liveConnStatusText.textContent = 'LIVE (real hardware)';
+        el.liveConnStatusText.textContent = isOnline ? 'LIVE (real hardware)' : 'THINGSPEAK SYNCED';
         if (el.globalPulseDot) el.globalPulseDot.style.background = '#22c55e';
       } else {
         el.liveConnBadge.className = 'status-badge status-badge-offline';
-        el.liveConnStatusText.textContent = 'OFFLINE (>5m)';
+        el.liveConnStatusText.textContent = 'AWAITING TELEMETRY';
         if (el.globalPulseDot) el.globalPulseDot.style.background = '#94a3b8';
       }
     }
@@ -282,7 +283,11 @@
     const hi = twin.health_index !== undefined ? twin.health_index : 100.0;
     if (el.fleetHealthVal) el.fleetHealthVal.textContent = `${Math.round(hi)}%`;
     if (el.globalSystemStatus) {
-      el.globalSystemStatus.textContent = isOnline ? (hi >= 70 ? 'EDGE OPTIMAL' : 'EDGE WARNING') : 'HARDWARE OFFLINE';
+      if (isOnline || hasTelemetry) {
+        el.globalSystemStatus.textContent = hi >= 70 ? 'EDGE OPTIMAL' : (hi >= 40 ? 'EDGE WARNING' : 'EDGE CRITICAL');
+      } else {
+        el.globalSystemStatus.textContent = 'EDGE READY';
+      }
     }
 
     // 2. KPI Cards (Real Data Only)
@@ -598,15 +603,17 @@
   function updateSvgTwin(isOnline, latest, twin) {
     if (!el.svgTwin) return;
 
-    // Offline Overlay
+    const hasSample = isOnline || Boolean(latest && (latest.timestamp || isNum(latest.vibration_g)));
+
+    // Keep offline overlay hidden so the live hardware schematic remains visible
     if (el.offlineWatermark) {
-      el.offlineWatermark.setAttribute('opacity', isOnline ? '0' : '1');
+      el.offlineWatermark.setAttribute('opacity', '0');
     }
 
     // Status LEDs on ESP32
     const isAlert = latest.esp32_alert === 1 || latest.esp32_anomaly === 1 || (isNum(latest.vibration_g) && latest.vibration_g >= 0.15);
     if (el.ledGreen) {
-      el.ledGreen.setAttribute('fill', isOnline && !isAlert ? '#22c55e' : '#94a3b8');
+      el.ledGreen.setAttribute('fill', hasSample && !isAlert ? '#22c55e' : '#94a3b8');
     }
     if (el.ledRed) {
       el.ledRed.setAttribute('fill', isAlert ? '#ef4444' : '#94a3b8');
@@ -620,7 +627,7 @@
 
     // Motor Rotation
     if (el.motorRotor) {
-      if (isOnline) {
+      if (hasSample) {
         el.motorRotor.style.animation = isAlert ? 'spin 0.8s linear infinite' : 'spin 2s linear infinite';
       } else {
         el.motorRotor.style.animation = 'none';
@@ -647,7 +654,7 @@
       'svg-comp-esp32': {
         name: 'ESP32 DevKit V1 (ESP-WROOM-32)',
         role: 'Dual-core Xtensa 240MHz MCU, 802.11 b/g/n Wi-Fi, ThingSpeak HTTP publisher',
-        getVal: (d) => `RSSI / Online: ${d.online ? 'CONNECTED' : 'OFFLINE'}`,
+        getVal: (d) => `Telemetry Link: ${d.online ? 'LIVE STREAM ACTIVE' : (d.latest_timestamp ? 'THINGSPEAK SYNCED' : 'STANDBY')}`,
         getBaseline: () => 'Sampling Cadence: 20s',
         getHealth: (d) => `${d.twin?.health_index?.toFixed(1) || 100}%`,
       },

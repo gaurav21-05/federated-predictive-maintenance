@@ -240,7 +240,12 @@ class ThingSpeakAdapter:
             try:
                 # Log without exposing API key
                 logger.info(f"Fetching ThingSpeak feeds (attempt {attempt}/{retries}) for channel {self.channel_id}")
-                resp = requests.get(url, params=params, timeout=self.timeout)
+                resp = requests.get(
+                    url,
+                    params=params,
+                    headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+                    timeout=self.timeout,
+                )
                 
                 if resp.status_code == 200:
                     payload = resp.json()
@@ -411,9 +416,8 @@ class ThingSpeakAdapter:
         
         sample_interval = float(sorted(intervals)[len(intervals) // 2]) if intervals else self.NOMINAL_SAMPLE_INTERVAL_SECONDS
 
-        # Offline rule: newest sample older than 3x the sample interval
-        # Note: If running against historical CSV where age > 1 day, offline is True relative to now
-        offline_threshold = max(60.0, 3.0 * sample_interval)
+        # Offline rule: allow up to 5 minutes (300s) or 12x sample interval for ESP32 Wi-Fi / ThingSpeak upload jitter
+        offline_threshold = max(300.0, 12.0 * sample_interval)
         online = age_seconds <= offline_threshold
 
         # Gap detection

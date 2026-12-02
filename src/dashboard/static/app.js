@@ -263,7 +263,7 @@
         if (el.globalPulseDot) el.globalPulseDot.style.background = '#22c55e';
       } else {
         el.liveConnBadge.className = 'status-badge status-badge-offline';
-        el.liveConnStatusText.textContent = 'OFFLINE (>60s)';
+        el.liveConnStatusText.textContent = 'OFFLINE (>5m)';
         if (el.globalPulseDot) el.globalPulseDot.style.background = '#94a3b8';
       }
     }

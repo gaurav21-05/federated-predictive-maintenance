@@ -3,9 +3,11 @@ Unit tests for Real-Data API Endpoints in src/dashboard/app.py.
 Verifies response schemas, status codes, and deterministic fallback behaviour.
 """
 
+import os
 import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.dashboard.app import app
+from src.dashboard.live_stream import stream_hub
 
 
 class TestLiveEndpoints(unittest.TestCase):
@@ -95,6 +98,58 @@ class TestLiveEndpoints(unittest.TestCase):
         self.assertEqual(r2.status_code, 404)
         r3 = self.client.post("/api/digital-twin/what-if", json={"client_id": "client_1"})
         self.assertEqual(r3.status_code, 404)
+
+    def test_direct_ingest_merges_with_thingspeak_backup(self):
+        stream_hub.clear()
+        try:
+            packet = {
+                "field1": 27.4,
+                "field2": 58.2,
+                "field5": 0.285,
+                "field7": 1,
+                "field8": 1,
+                "status": "ABNORMAL VIBRATION - BUZZER ON",
+            }
+            post_resp = self.client.post("/api/live/ingest", json=packet)
+            self.assertEqual(post_resp.status_code, 200)
+            post_data = post_resp.json()
+            self.assertEqual(post_data["status"], "accepted")
+            self.assertEqual(post_data["stream_mode"], "DIRECT_1S")
+            self.assertAlmostEqual(post_data["sample"]["vibration_g"], 0.285, places=4)
+
+            hw_resp = self.client.get("/api/live/hardware?results=25")
+            self.assertEqual(hw_resp.status_code, 200)
+            hw_data = hw_resp.json()
+            self.assertEqual(hw_data["stream_mode"], "DIRECT_1S")
+            self.assertEqual(hw_data["source"], "DIRECT_LOCAL_1S")
+            self.assertAlmostEqual(hw_data["latest"]["vibration_g"], 0.285, places=4)
+            self.assertEqual(hw_data["latest"]["esp32_alert"], 1)
+            self.assertTrue(hw_data["direct_stream"]["active"])
+        finally:
+            stream_hub.clear()
+
+    def test_websocket_esp32_ingest(self):
+        stream_hub.clear()
+        try:
+            with self.client.websocket_connect("/ws/esp32") as ws:
+                ws.send_json({"temperature_c": 26.1, "humidity_pct": 61.0, "vibration_g": 0.0312, "esp32_alert": 0})
+                ack = ws.receive_json()
+                self.assertEqual(ack["status"], "accepted")
+                self.assertEqual(ack["alert"], 0)
+                self.assertIn("entry_id", ack)
+        finally:
+            stream_hub.clear()
+
+    def test_sse_stream_vercel_fallback_mode(self):
+        stream_hub.clear()
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            with self.client.stream("GET", "/api/live/stream?results=15") as resp:
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("text/event-stream", resp.headers["content-type"])
+                body = "".join(resp.iter_text())
+                self.assertIn("event: telemetry", body)
+                self.assertIn("event: mode", body)
+                self.assertIn('"serverless": true', body)
 
 
 if __name__ == "__main__":

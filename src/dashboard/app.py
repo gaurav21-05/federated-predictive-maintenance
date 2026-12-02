@@ -6,15 +6,18 @@ Isolation Forest inference, honest RUL forecasting, and AI diagnostics insights.
 No simulated machinery, zero PyTorch imports in runtime path (Vercel serverless compatible).
 """
 
+import asyncio
 import csv
 import io
+import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -41,6 +44,7 @@ from src.dashboard.live_rul import (
 )
 from src.dashboard.live_ml import ml_engine
 from src.dashboard.live_insights import get_diagnostics_insights
+from src.dashboard.live_stream import stream_hub, merge_thingspeak_and_local
 
 app = FastAPI(
     title="Real Hardware Federated Predictive Maintenance API",
@@ -81,23 +85,45 @@ class InsightsRequest(BaseModel):
 
 
 def _get_live_hardware_payload(results: int = 100, window: str = "all") -> Dict[str, Any]:
-    """Fetch, normalize, analyze, and enrich telemetry from ThingSpeak."""
+    """Fetch, normalize, analyze, and enrich telemetry from direct 1s stream + ThingSpeak backup."""
+    local_samples = stream_hub.get_buffered_samples()
+    raw_feeds: List[Dict[str, Any]] = []
+    channel_info: Dict[str, Any] = {}
+    source = "DIRECT_LOCAL_1S"
+
     try:
         raw_feeds, channel_info, source = thingspeak_adapter.fetch_raw_feeds(results=results)
     except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Unable to retrieve telemetry from ThingSpeak upstream: {str(e)}",
-        )
+        if not local_samples:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Unable to retrieve telemetry from ThingSpeak upstream: {str(e)}",
+            )
 
     norm_res = thingspeak_adapter.normalize(raw_feeds)
     samples = norm_res["samples"]
     health = norm_res["health"]
 
+    local_fresher = False
+    if local_samples:
+        merged_samples, merged_health, local_fresher = merge_thingspeak_and_local(
+            samples, local_samples, max_total=max(results, 300)
+        )
+        if merged_health:
+            samples = merged_samples
+            health = merged_health
+
+    direct_active = stream_hub.is_active(ttl_seconds=15.0) or local_fresher
+    stream_mode = "DIRECT_1S" if direct_active else "THINGSPEAK_BACKUP"
+    effective_source = "DIRECT_LOCAL_1S" if direct_active else source
+    direct_meta = stream_hub.get_status(ttl_seconds=15.0)
+
     if not samples:
         return {
             "status": "empty",
-            "source": source,
+            "source": effective_source,
+            "stream_mode": stream_mode,
+            "direct_stream": direct_meta,
             "channel_id": thingspeak_adapter.channel_id,
             "online": False,
             "age_seconds": None,
@@ -182,7 +208,9 @@ def _get_live_hardware_payload(results: int = 100, window: str = "all") -> Dict[
 
     return {
         "status": "success",
-        "source": source,
+        "source": effective_source,
+        "stream_mode": stream_mode,
+        "direct_stream": direct_meta,
         "channel_id": thingspeak_adapter.channel_id,
         "channel_info": {
             "name": channel_info.get("name", "Industrial IoT Bench Twin"),
@@ -218,8 +246,160 @@ def get_live_hardware(
     results: int = Query(100, ge=10, le=8000),
     window: str = Query("all", pattern="^(1h|24h|all)$"),
 ):
-    """Real ThingSpeak telemetry + connection health + 5-min stats + alerts."""
+    """Real telemetry (Direct 1s Local Stream + ThingSpeak Backup) + stats + alerts."""
     return _get_live_hardware_payload(results=results, window=window)
+
+
+@app.post("/api/live/ingest")
+def ingest_direct_telemetry(
+    payload: Dict[str, Any],
+    request: Request,
+    x_ingest_key: Optional[str] = Header(default=None),
+):
+    """
+    Direct 1-second ESP32 HTTP POST ingestion endpoint for instant localhost streaming.
+    Accepts ThingSpeak-style keys (field1..field8, status) or semantic keys
+    (temperature_c, humidity_pct, vibration_g, esp32_anomaly, esp32_alert, ...).
+    """
+    required_key = os.environ.get("LOCAL_INGEST_KEY", "").strip()
+    if required_key and x_ingest_key != required_key:
+        raise HTTPException(status_code=401, detail="Invalid X-Ingest-Key")
+
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="Telemetry JSON payload must be a non-empty object")
+
+    client_ip = request.client.host if request.client else None
+    sample, notified = stream_hub.ingest_sample(payload, source_ip=client_ip)
+    return {
+        "status": "accepted",
+        "stream_mode": "DIRECT_1S",
+        "entry_id": sample["entry_id"],
+        "timestamp": sample["timestamp"],
+        "subscribers_notified": notified,
+        "sample": sample,
+    }
+
+
+@app.get("/api/live/stream")
+async def stream_live_hardware(
+    request: Request,
+    results: int = Query(250, ge=10, le=8000),
+    window: str = Query("all", pattern="^(1h|24h|all)$"),
+):
+    """
+    Server-Sent Events (SSE) endpoint pushing telemetry immediately whenever the
+    ESP32 posts a 1s packet to localhost. Gracefully yields to polling on Vercel.
+    """
+    async def event_generator():
+        try:
+            initial_payload = await asyncio.to_thread(
+                _get_live_hardware_payload, results=results, window=window
+            )
+            yield f"event: telemetry\ndata: {json.dumps(initial_payload)}\n\n"
+        except Exception as exc:
+            yield f"event: stream_error\ndata: {json.dumps({'detail': str(exc)})}\n\n"
+
+        # Vercel serverless functions cannot maintain long-lived stateful SSE streams
+        if os.environ.get("VERCEL"):
+            yield f"event: mode\ndata: {json.dumps({'serverless': True, 'stream_mode': 'THINGSPEAK_BACKUP'})}\n\n"
+            return
+
+        queue = stream_hub.subscribe()
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    await asyncio.wait_for(queue.get(), timeout=15.0)
+                    # Drain queued bursts so browser always gets the freshest snapshot
+                    while not queue.empty():
+                        try:
+                            queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    payload = await asyncio.to_thread(
+                        _get_live_hardware_payload, results=results, window=window
+                    )
+                    yield f"event: telemetry\ndata: {json.dumps(payload)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            stream_hub.unsubscribe(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.websocket("/ws/esp32")
+async def websocket_esp32_ingest(websocket: WebSocket):
+    """Direct 1-second ESP32 WebSocket ingestion endpoint (zero HTTP overhead per frame)."""
+    await websocket.accept()
+    client_ip = websocket.client.host if websocket.client else None
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
+            try:
+                payload = json.loads(raw_text)
+            except json.JSONDecodeError:
+                await websocket.send_json({"status": "error", "detail": "Invalid JSON"})
+                continue
+
+            if not isinstance(payload, dict) or not payload:
+                await websocket.send_json({"status": "error", "detail": "Expected non-empty JSON object"})
+                continue
+
+            sample, notified = stream_hub.ingest_sample(payload, source_ip=client_ip)
+            await websocket.send_json({
+                "status": "accepted",
+                "entry_id": sample["entry_id"],
+                "timestamp": sample["timestamp"],
+                "subscribers_notified": notified,
+                "alert": sample.get("esp32_alert", 0),
+            })
+    except WebSocketDisconnect:
+        pass
+
+
+@app.websocket("/ws/live")
+async def websocket_live_dashboard(
+    websocket: WebSocket,
+    results: int = 250,
+    window: str = "all",
+):
+    """WebSocket stream pushing full analyzed telemetry snapshots to connected dashboards."""
+    await websocket.accept()
+    queue = stream_hub.subscribe()
+    try:
+        initial_payload = await asyncio.to_thread(
+            _get_live_hardware_payload, results=results, window=window
+        )
+        await websocket.send_json(initial_payload)
+
+        while True:
+            try:
+                await asyncio.wait_for(queue.get(), timeout=15.0)
+                while not queue.empty():
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                payload = await asyncio.to_thread(
+                    _get_live_hardware_payload, results=results, window=window
+                )
+                await websocket.send_json(payload)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "ping", "timestamp": datetime.now(timezone.utc).isoformat()})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        stream_hub.unsubscribe(queue)
 
 
 @app.get("/api/live/hardware/history")

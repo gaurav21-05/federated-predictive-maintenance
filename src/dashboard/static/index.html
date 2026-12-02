@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=2.6">
+  <link rel="stylesheet" href="/static/style.css?v=2.7">
 </head>
 <body>
   <div class="app-layout">
@@ -84,7 +84,7 @@
             <span class="font-mono" style="font-size: 11px; color: #94a3b8; margin-left: 8px;">Sample Age: <span id="live-sample-age">--</span> &bull; Updated: <span id="live-last-updated">--</span></span>
           </div>
           <div class="ribbon-group">
-            <span class="ribbon-label">Poll: <strong class="font-mono" style="color: #059669;">5s</strong></span>
+            <span class="ribbon-label">Stream: <strong id="live-transport-mode" class="font-mono" style="color: #059669;">Direct 1s SSE</strong></span>
             <span class="ribbon-label" style="margin-left: 6px;">Window:</span>
             <select id="live-window-select" class="select-input" style="padding: 4px 10px; font-size: 12px;">
               <option value="all" selected>All Telemetry</option>
@@ -665,6 +665,6 @@
     </footer>
   </div>
 
-  <script src="/static/app.js?v=2.6"></script>
+  <script src="/static/app.js?v=2.7"></script>
 </body>
 </html>

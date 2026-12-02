@@ -11,10 +11,11 @@
  *   - Green Status LED: GPIO 2 (Built-in)
  *   - Active Buzzer: GPIO 18
  * 
- * Target Destination:
- *   ThingSpeak Channel 3591448
- *   Endpoint: https://api.thingspeak.com/update
- *   Update Interval: 20 seconds (ThingSpeak free tier limit is 15s minimum)
+ * Target Destinations (Dual-Path Hybrid Telemetry):
+ *   1. Direct Localhost 1-Second Stream:
+ *      POST http://<PC_LAN_IP>:8000/api/live/ingest (Every 1 second, pushed live via SSE)
+ *   2. ThingSpeak Cloud Backup:
+ *      GET https://api.thingspeak.com/update (Channel 3591448, every 15.5 seconds)
  * 
  * Field Mapping Contract:
  *   field1 = temperature_c (DHT11)
@@ -58,8 +59,8 @@
 
 // Physical Constants
 #define GRAVITY_MSS       9.80665f
-#define VIB_BURST_SAMPLES 100
-#define VIB_SAMPLE_DELAY  10     // 100 Hz sampling for burst
+#define VIB_BURST_SAMPLES 50
+#define VIB_SAMPLE_DELAY  8      // 125 Hz burst (400 ms per 1-second loop)
 
 // Vibration Alert Threshold
 #define VIB_ANOMALY_THRESHOLD_G  0.15f  // Abnormal vibration trip point
@@ -71,10 +72,15 @@
 Adafruit_MPU6050 mpu;
 DHT dht(PIN_DHT_DATA, DHT_TYPE);
 
-unsigned long lastUploadMillis = 0;
+unsigned long lastLocalPostMillis = 0;
+unsigned long lastThingSpeakMillis = 0;
+const unsigned long LOCAL_INTERVAL_MS = 1000UL;       // Instant 1-second localhost push
 // ThingSpeak Free Tier requires >= 15000ms between updates (15.5s is safest minimum).
-// If using a paid ThingSpeak license (1s limit), you can lower this to 5000UL (5s).
-const unsigned long UPLOAD_INTERVAL_MS = 15500;
+const unsigned long THINGSPEAK_INTERVAL_MS = 15500UL; // ThingSpeak cloud backup cadence
+
+float lastValidTemp = 24.5f;
+float lastValidHumidity = 65.0f;
+unsigned long lastDhtReadMillis = 0;
 
 // ============================================================================
 // Dynamic Vibration RMS Extraction (Gravity Vector Removed)
@@ -155,7 +161,58 @@ void connectWiFi() {
 }
 
 // ============================================================================
-// ThingSpeak HTTP Uploader
+// Direct 1-Second Localhost JSON Poster (Zero Cloud Delay)
+// ============================================================================
+void pushToLocalDashboard(
+  float temp_c,
+  float humidity_pct,
+  float temp2_c,
+  float pressure_hpa,
+  float vibration_g,
+  float current_a,
+  bool has_current,
+  int anomaly_flag,
+  int alert_flag,
+  const String& status_msg
+) {
+  #ifdef LOCAL_INGEST_URL
+  if (WiFi.status() != WL_CONNECTED) return;
+  String endpoint = String(LOCAL_INGEST_URL);
+  if (endpoint.length() < 8) return;
+
+  HTTPClient http;
+  http.setTimeout(1200);
+  if (!http.begin(endpoint)) {
+    return;
+  }
+  http.addHeader("Content-Type", "application/json");
+
+  String json = "{";
+  json += "\"field1\":" + String(temp_c, 2) + ",";
+  json += "\"field2\":" + String(humidity_pct, 1) + ",";
+  json += "\"field3\":" + String(temp2_c, 2) + ",";
+  json += "\"field4\":" + String(pressure_hpa, 2) + ",";
+  json += "\"field5\":" + String(vibration_g, 5) + ",";
+  if (has_current) {
+    json += "\"field6\":" + String(current_a, 2) + ",";
+  }
+  json += "\"field7\":" + String(anomaly_flag) + ",";
+  json += "\"field8\":" + String(alert_flag) + ",";
+  json += "\"status\":\"" + status_msg + "\"";
+  json += "}";
+
+  int httpCode = http.POST(json);
+  if (httpCode == HTTP_CODE_OK || httpCode == HTTP_CODE_CREATED) {
+    Serial.printf("[Local-1s] Pushed live frame -> HTTP %d\n", httpCode);
+  } else {
+    Serial.printf("[Local-1s] Post skipped/failed (HTTP %d) -> ThingSpeak backup continues\n", httpCode);
+  }
+  http.end();
+  #endif
+}
+
+// ============================================================================
+// ThingSpeak HTTP Uploader (Cloud Backup)
 // ============================================================================
 void uploadToThingSpeak(
   float temp_c,
@@ -250,42 +307,45 @@ void setup() {
 }
 
 // ============================================================================
-// Main Loop (20s sampling & telemetry cycle)
+// Main Loop (1s Direct Localhost Push + 15.5s ThingSpeak Cloud Backup)
 // ============================================================================
 void loop() {
   connectWiFi();
 
   unsigned long currentMillis = millis();
-  if (currentMillis - lastUploadMillis >= UPLOAD_INTERVAL_MS || lastUploadMillis == 0) {
-    lastUploadMillis = currentMillis;
+  if (currentMillis - lastLocalPostMillis >= LOCAL_INTERVAL_MS || lastLocalPostMillis == 0) {
+    lastLocalPostMillis = currentMillis;
 
-    // 1. Measure Environmental Data
-    float humidity = dht.readHumidity();
-    float temp = dht.readTemperature();
-
-    if (isnan(humidity) || isnan(temp)) {
-      Serial.println("[WARN] Failed to read from DHT11. Using last known values.");
-      temp = 24.5f;
-      humidity = 65.0f;
+    // 1. Measure Environmental Data (DHT11 stabilizes at >=2s between hardware reads)
+    if (currentMillis - lastDhtReadMillis >= 2000UL || lastDhtReadMillis == 0) {
+      lastDhtReadMillis = currentMillis;
+      float humidity = dht.readHumidity();
+      float temp = dht.readTemperature();
+      if (!isnan(humidity) && !isnan(temp)) {
+        lastValidTemp = temp;
+        lastValidHumidity = humidity;
+      } else {
+        Serial.println("[WARN] DHT11 read returned NaN. Retaining last valid values.");
+      }
     }
+    float temp = lastValidTemp;
+    float humidity = lastValidHumidity;
 
-    // 2. Measure Dynamic Vibration RMS
+    // 2. Measure Dynamic Vibration RMS (400ms burst @ 125Hz)
     float dynamic_vib_g = measureDynamicVibrationRMS();
 
-    // 3. Simulated/Internal Secondary Sensor Values (if physical BMP/ACS not connected)
+    // 3. Secondary / Nominal Environmental Channels
     sensors_event_t a, g, mpu_temp;
     mpu.getEvent(&a, &g, &mpu_temp);
     float temp2 = mpu_temp.temperature; // Secondary temp from MPU6050 internal sensor
     float pressure = 994.5f;            // Nominal bench pressure in hPa
 
-    // 4. ACS712 Current Reading
-    // (If analog pin reads ~0 or unpowered, flag as not connected)
+    // 4. ACS712 Current Reading (Optional)
     int raw_adc = analogRead(PIN_ACS712);
     bool has_current = false;
     float current_a = 0.0f;
     if (raw_adc > 200 && raw_adc < 4000) {
       has_current = true;
-      // ACS712 5A sensitivity: 185 mV/A centered at VCC/2
       float voltage = (raw_adc / 4095.0f) * 3.3f;
       current_a = fabsf((voltage - 1.65f) / 0.185f);
     }
@@ -303,7 +363,7 @@ void loop() {
       // Trigger Buzzer & Red Alert LED
       digitalWrite(PIN_LED_ALERT, HIGH);
       digitalWrite(PIN_BUZZER, HIGH);
-      delay(300);
+      delay(250);
       digitalWrite(PIN_BUZZER, LOW);
     } else if (dynamic_vib_g >= VIB_ANOMALY_THRESHOLD_G) {
       anomaly_flag = 1;
@@ -315,11 +375,11 @@ void loop() {
       digitalWrite(PIN_BUZZER, LOW);
     }
 
-    Serial.printf("[EDGE] Vib: %.4f g | Temp: %.1f C | Hum: %.1f %% | Anom: %d | Alert: %d | %s\n",
+    Serial.printf("[EDGE-1s] Vib: %.4f g | Temp: %.1f C | Hum: %.1f %% | Anom: %d | Alert: %d | %s\n",
                   dynamic_vib_g, temp, humidity, anomaly_flag, alert_flag, status_msg.c_str());
 
-    // 6. Transmit to ThingSpeak
-    uploadToThingSpeak(
+    // 6A. Instant 1-second push to Localhost dashboard (SSE broadcasts to browser in <10ms)
+    pushToLocalDashboard(
       temp,
       humidity,
       temp2,
@@ -331,8 +391,25 @@ void loop() {
       alert_flag,
       status_msg
     );
+
+    // 6B. Backup cloud upload to ThingSpeak every 15.5 seconds (for Vercel & long-term history)
+    if (currentMillis - lastThingSpeakMillis >= THINGSPEAK_INTERVAL_MS || lastThingSpeakMillis == 0) {
+      lastThingSpeakMillis = currentMillis;
+      uploadToThingSpeak(
+        temp,
+        humidity,
+        temp2,
+        pressure,
+        dynamic_vib_g,
+        current_a,
+        has_current,
+        anomaly_flag,
+        alert_flag,
+        status_msg
+      );
+    }
   }
 
-  delay(100);
+  delay(25);
 }
 

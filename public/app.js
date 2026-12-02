@@ -16,6 +16,9 @@
     statsData: null,
     pollingIntervalMs: 5000,
     timerId: null,
+    eventSource: null,
+    sseConnected: false,
+    sseDisabled: false,
     isTabVisible: true,
     errorCount: 0,
     activeComponent: null,
@@ -48,6 +51,7 @@
     el.liveChannelInfo = document.getElementById('live-channel-info');
     el.liveSampleAge = document.getElementById('live-sample-age');
     el.liveLastUpdated = document.getElementById('live-last-updated');
+    el.liveTransportMode = document.getElementById('live-transport-mode');
     el.liveWindowSelect = document.getElementById('live-window-select');
     el.btnLiveRefresh = document.getElementById('btn-live-refresh');
     el.btnLiveExport = document.getElementById('btn-live-export');
@@ -194,8 +198,91 @@
   }
 
   // ==========================================================================
-  // Live Telemetry Polling
+  // Live Telemetry: Instant 1s SSE Stream + ThingSpeak 5s Backup Polling
   // ==========================================================================
+  function handleIncomingLivePayload(data) {
+    if (!data || data.status === undefined) return;
+    state.liveData = data;
+    state.errorCount = 0;
+
+    renderLiveTelemetry(data);
+
+    // If active on Analysis tab, keep stats refreshed
+    if (state.activeTab === 'tab-analysis') {
+      renderAnalysisStats(data);
+    }
+  }
+
+  function disconnectLiveStream() {
+    if (state.eventSource) {
+      try {
+        state.eventSource.close();
+      } catch (e) {}
+      state.eventSource = null;
+    }
+    state.sseConnected = false;
+  }
+
+  function connectLiveStream() {
+    if (state.sseDisabled || !state.isTabVisible || typeof EventSource === 'undefined') {
+      return;
+    }
+
+    disconnectLiveStream();
+
+    const streamUrl = `/api/live/stream?results=250&window=${encodeURIComponent(state.selectedWindow)}`;
+    const es = new EventSource(streamUrl);
+    state.eventSource = es;
+
+    es.onopen = () => {
+      state.sseConnected = true;
+      state.errorCount = 0;
+      updateTransportModeLabel(state.liveData?.stream_mode);
+    };
+
+    es.addEventListener('telemetry', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        state.sseConnected = true;
+        handleIncomingLivePayload(data);
+      } catch (err) {
+        console.warn('SSE payload parse error:', err);
+      }
+    });
+
+    es.addEventListener('mode', (evt) => {
+      try {
+        const info = JSON.parse(evt.data);
+        if (info && info.serverless) {
+          // On Vercel Serverless: close SSE cleanly and rely on 5s ThingSpeak backup polling
+          state.sseDisabled = true;
+          disconnectLiveStream();
+          updateTransportModeLabel('THINGSPEAK_BACKUP');
+          scheduleNextPoll();
+        }
+      } catch (err) {}
+    });
+
+    es.onerror = () => {
+      state.sseConnected = false;
+      updateTransportModeLabel(state.liveData?.stream_mode);
+    };
+  }
+
+  function updateTransportModeLabel(streamMode) {
+    if (!el.liveTransportMode) return;
+    if (streamMode === 'DIRECT_1S') {
+      el.liveTransportMode.textContent = state.sseConnected ? 'Direct 1s SSE' : 'Direct 1s Local';
+      el.liveTransportMode.style.color = '#059669';
+    } else if (state.sseConnected && !state.sseDisabled) {
+      el.liveTransportMode.textContent = 'SSE + ThingSpeak 5s';
+      el.liveTransportMode.style.color = '#0284c7';
+    } else {
+      el.liveTransportMode.textContent = 'ThingSpeak Backup (5s)';
+      el.liveTransportMode.style.color = '#475569';
+    }
+  }
+
   async function fetchLiveTelemetry() {
     try {
       const url = `/api/live/hardware?results=250&window=${encodeURIComponent(state.selectedWindow)}`;
@@ -203,15 +290,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 
       const data = await res.json();
-      state.liveData = data;
-      state.errorCount = 0;
-
-      renderLiveTelemetry(data);
-
-      // If active on Analysis tab, keep stats refreshed
-      if (state.activeTab === 'tab-analysis') {
-        renderAnalysisStats(data);
-      }
+      handleIncomingLivePayload(data);
     } catch (err) {
       console.warn('Telemetry polling error:', err);
       state.errorCount++;
@@ -225,8 +304,10 @@
     if (state.timerId) clearTimeout(state.timerId);
     if (!state.isTabVisible) return;
 
-    // Exponential backoff if consecutive errors occur (up to 60s)
-    let delay = state.pollingIntervalMs;
+    // When Direct 1s SSE is active, ThingSpeak HTTP polling drops to 20s background sync;
+    // otherwise ThingSpeak backup polls every 5s.
+    const isDirectActive = state.sseConnected && !state.sseDisabled && state.liveData?.stream_mode === 'DIRECT_1S';
+    let delay = isDirectActive ? 20000 : state.pollingIntervalMs;
     if (state.errorCount > 0) {
       delay = Math.min(60000, state.pollingIntervalMs * Math.pow(1.5, Math.min(state.errorCount, 4)));
     }
@@ -255,12 +336,17 @@
     const twin = data.twin || {};
     const rul = data.rul || {};
     const hasTelemetry = Boolean((data.series && data.series.length > 0) || data.latest_timestamp);
+    const isDirectStream = data.stream_mode === 'DIRECT_1S';
 
     // 1. Connection Header
     if (el.liveConnBadge && el.liveConnStatusText) {
-      if (isOnline || hasTelemetry) {
+      if (isDirectStream) {
         el.liveConnBadge.className = 'status-badge status-badge-live';
-        el.liveConnStatusText.textContent = isOnline ? 'LIVE (real hardware)' : 'THINGSPEAK SYNCED';
+        el.liveConnStatusText.textContent = 'LIVE (1s Direct Stream)';
+        if (el.globalPulseDot) el.globalPulseDot.style.background = '#22c55e';
+      } else if (isOnline || hasTelemetry) {
+        el.liveConnBadge.className = 'status-badge status-badge-live';
+        el.liveConnStatusText.textContent = isOnline ? 'LIVE (ThingSpeak Backup)' : 'THINGSPEAK SYNCED';
         if (el.globalPulseDot) el.globalPulseDot.style.background = '#22c55e';
       } else {
         el.liveConnBadge.className = 'status-badge status-badge-offline';
@@ -268,6 +354,7 @@
         if (el.globalPulseDot) el.globalPulseDot.style.background = '#94a3b8';
       }
     }
+    updateTransportModeLabel(data.stream_mode);
 
     if (el.liveSampleAge) {
       const ageSec = data.age_seconds;
@@ -1646,13 +1733,15 @@
   // Event Listeners & Initialization
   // ==========================================================================
   function setupEventListeners() {
-    // Visibility API (pause polling when user switches browser tabs)
+    // Visibility API (pause polling/SSE when user switches browser tabs)
     document.addEventListener('visibilitychange', () => {
       state.isTabVisible = !document.hidden;
       if (state.isTabVisible) {
         fetchLiveTelemetry();
-      } else if (state.timerId) {
-        clearTimeout(state.timerId);
+        connectLiveStream();
+      } else {
+        if (state.timerId) clearTimeout(state.timerId);
+        disconnectLiveStream();
       }
     });
 
@@ -1661,6 +1750,7 @@
       el.liveWindowSelect.addEventListener('change', (e) => {
         state.selectedWindow = e.target.value;
         fetchLiveTelemetry();
+        connectLiveStream();
       });
     }
 
@@ -1759,6 +1849,7 @@
     setupTabs();
     setupEventListeners();
     fetchLiveTelemetry();
+    connectLiveStream();
   }
 
   if (document.readyState === 'loading') {
